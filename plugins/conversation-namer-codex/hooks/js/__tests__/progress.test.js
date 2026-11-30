@@ -12,16 +12,17 @@ const env = { ...process.env, PLUGIN_DATA: temporary };
 delete env.CONVERSATION_NAMER_WORKER;
 const subject = '1107｜Chrome 启动页恢复';
 const update = (stage, focus = null) => ({ focus, stage });
+const date = Date.UTC(2026, 10, 7, 4);
 
 function conversation(id, { source = 'vscode', managed = true } = {}) {
   armSession({ source: 'startup', session_id: id }, env);
   writeState(id, { status: 'done', title: subject, firstTurnId: 'first',
-    ...(managed ? { baseTitle: subject } : {}) }, env);
+    ...(managed ? { baseTitle: subject, lastActivityDate: '2026-11-07' } : {}) }, env);
   const task = { title: subject, generations: 0, writes: 0, desktopWrites: 0, opens: 0, closes: 0 };
   task.stop = (turnId, classify, { active = false, delegated = false, latest = turnId,
     response = '实现已提交，回归待跑。', confirmed = true } = {}) => {
     return deliverAtStop({ session_id: id, turn_id: turnId, stop_hook_active: active,
-      last_assistant_message: response }, { env, async desktopWriter(args) {
+      last_assistant_message: response }, { env, now: () => date, async desktopWriter(args) {
       assert.equal(args.sessionId, id);
       assert.equal(args.turnId, turnId);
       task.desktopWrites += 1;

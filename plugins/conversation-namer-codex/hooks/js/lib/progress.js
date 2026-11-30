@@ -4,6 +4,7 @@ const { createHash } = require('crypto');
 const { latestPrompt } = require('./first_prompt');
 const { createNamingClient, PROGRESS_LABELS } = require('./naming');
 const { claimStep, loadConfig, readState, writeState } = require('./state');
+const { datedBase, mainThread, requestedSuppression, suppressTurn, turnSuppressed } = require('./activity');
 
 const PROGRESS_TIMEOUT_MS = 12000;
 
@@ -12,9 +13,11 @@ async function refreshProgress(input, state, { env, clientFactory = createNaming
   const sessionId = input.session_id;
   const turnId = input.turn_id;
   const response = input.last_assistant_message;
-  if (state.progressDisabled || !state.baseTitle || !state.firstTurnId
+  const base = state && datedBase(state);
+  if (!base || state.progressDisabled || !state.firstTurnId
       || input.stop_hook_active || typeof turnId !== 'string' || !turnId || turnId === state.firstTurnId
-      || typeof response !== 'string' || !response.trim() || response.length > 20000) return null;
+      || typeof response !== 'string' || !response.trim() || response.length > 20000
+      || turnSuppressed(sessionId, turnId, env)) return null;
 
   const marker = createHash('sha256').update(turnId).digest('hex');
   if (!claimStep(sessionId, `progress-${marker}`, env)) return null;
@@ -22,10 +25,15 @@ async function refreshProgress(input, state, { env, clientFactory = createNaming
   const client = clientFactory({ ...settings, timeoutMs: Math.min(settings.timeoutMs, PROGRESS_TIMEOUT_MS) });
   try {
     const [thread, turn] = await Promise.all([client.readThreadName(sessionId), client.readLatestTurn(sessionId)]);
-    if (thread.originalTitle !== state.title || turn?.id !== turnId || !Array.isArray(turn.items)) return null;
+    if (!mainThread(thread) || thread.originalTitle !== state.title || turn?.id !== turnId || !Array.isArray(turn.items)) return null;
     // 摘要保留普通用户消息，但省略桌面跟进消息的委托项。后者位于当前轮次开头。
     const request = latestPrompt(turn.items) ?? latestPrompt(await client.readTurnOpeningItems(sessionId, turnId));
     if (!request?.trim() || request.length > 20000) return null;
+    const scope = requestedSuppression(request);
+    if (scope) {
+      suppressTurn(scope, sessionId, turnId, state, env);
+      return null;
+    }
 
     const decision = await client.classifyProgress({
       subject: state.baseTitle, previousFocus: state.progressFocus ?? null,
@@ -41,7 +49,8 @@ async function refreshProgress(input, state, { env, clientFactory = createNaming
     const [current, latest] = await Promise.all([client.readThreadName(sessionId), client.readLatestTurn(sessionId)]);
     if (current.originalTitle !== state.title || latest?.id !== turnId) return null;
     const saved = readState(sessionId, env);
-    if (saved?.status !== 'done' || saved.title !== state.title || saved.progressDisabled) return null;
+    if (saved?.status !== 'done' || saved.title !== state.title || saved.progressDisabled
+      || turnSuppressed(sessionId, turnId, env)) return null;
     if (stage === 'disable') {
       writeState(sessionId, { ...saved, progressDisabled: true, pendingProgress: undefined }, env);
       return null;
@@ -49,7 +58,7 @@ async function refreshProgress(input, state, { env, clientFactory = createNaming
 
     const label = PROGRESS_LABELS[stage]?.[/\p{Script=Han}/u.test(state.baseTitle) ? 0 : 1];
     const suffix = [focus, label].filter(Boolean).join(' \u00b7 ');
-    const title = suffix ? `${state.baseTitle} - ${suffix}` : state.baseTitle;
+    const title = suffix ? `${base} - ${suffix}` : base;
     if (current.source === 'vscode') {
       if (!await desktopWriter({ sessionId, turnId, title }, { env })) return null;
     } else {

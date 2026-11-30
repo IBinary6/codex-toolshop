@@ -28,6 +28,15 @@ function claimStep(sessionId, step, env) {
   } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
 }
 
+function hasStep(sessionId, step, env) {
+  return fs.existsSync(`${stateFile(sessionId, env)}.${step}`);
+}
+
+/** 释放未确认的写入标记，可由下一次真实活动重试。 */
+function releaseStep(sessionId, step, env) {
+  retryTransient(() => fs.rmSync(`${stateFile(sessionId, env)}.${step}`, { force: true }));
+}
+
 const TRANSIENT_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 
 /**
@@ -108,4 +117,4 @@ function loadConfig(env = process.env) {
   return { model, timeoutMs: timeoutSeconds * 1000 };
 }
 
-module.exports = { dataDirectory, stateFile, readState, writeState, armSession, armRecoveredSession, claimSession, claimStep, loadConfig };
+module.exports = { dataDirectory, stateFile, readState, writeState, armSession, armRecoveredSession, claimSession, claimStep, hasStep, releaseStep, loadConfig };

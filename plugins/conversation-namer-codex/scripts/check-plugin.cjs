@@ -56,6 +56,7 @@ function main() {
     'hooks/js/name_worker.js',
     'hooks/js/startup_observer.js',
     'hooks/js/desktop_delivery.js',
+    'hooks/js/lib/activity.js',
     'hooks/js/lib/desktop_title.js',
     'hooks/js/lib/first_prompt.js',
     'hooks/js/lib/state.js',
@@ -89,11 +90,12 @@ function main() {
   const legacyHooks = readJson('hooks/codex-hooks.json');
   assert.deepEqual(hooks, legacyHooks, 'hook manifests must stay identical');
   assert.ok(Array.isArray(hooks.hooks.SessionStart));
-  assert.deepEqual(Object.keys(hooks.hooks).sort(), ['PostToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+  assert.deepEqual(Object.keys(hooks.hooks).sort(), ['Interrupt', 'PostToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
   assert.equal(hooks.hooks.SessionStart[0].matcher, 'startup|resume|clear|compact');
   const hookText = JSON.stringify(hooks);
   assert.ok(hookText.includes('${PLUGIN_ROOT}'));
   assert.equal(hooks.hooks.Stop[0].hooks[0].timeout, 130);
+  assert.equal(hooks.hooks.Interrupt[0].hooks[0].timeout, 3);
   assert.equal(hooks.hooks.PostToolUse[0].matcher, '.*');
   assert.ok(Array.isArray(hooks.hooks.UserPromptSubmit));
   assert.ok(!hookText.includes('"async"'), 'Codex command hooks must not be async');

@@ -3,6 +3,7 @@
 const { readStdinJson } = require('./lib/protocol');
 const { validatedSessionId } = require('./lib/guidance');
 const { loadConfig, readState, writeState } = require('./lib/state');
+const { calendarDay } = require('./lib/activity');
 
 /** Generate, verify, and write the current title; state stores neither user messages nor underlying service errors. */
 async function nameSession(input, { env = process.env, clientFactory } = {}) {
@@ -34,7 +35,8 @@ async function nameSession(input, { env = process.env, clientFactory } = {}) {
       return;
     }
     const name = { title: result.title, model: result.model, firstTurnId: current.firstTurnId,
-      ...(result.automatic ? { baseTitle: result.title } : {}) };
+      ...(result.automatic ? { baseTitle: result.title,
+        lastActivityDate: calendarDay(result.createdAt * 1000) ?? undefined } : {}) };
     // Notifications from an independent App Server do not reach the desktop connection; the current task uses the host tool to write.
     if (current.source === 'vscode') {
       if (typeof current.firstTurnId !== 'string' || !current.firstTurnId) {

@@ -6,10 +6,12 @@ const { validatedSessionId } = require('./lib/guidance');
 const { readStdinJson } = require('./lib/protocol');
 const { claimSession, readState, writeState } = require('./lib/state');
 const { queueStartupObservation } = require('./startup_observer');
+const { refreshActivity } = require('./lib/activity');
 
 /** Pass the first message to the background naming process via stdin; inject no naming instructions into the main model. */
 function queueNaming(input, {
   env = process.env, spawnWorker = spawn, observe = queueStartupObservation, now = Date.now,
+  clientFactory, desktopWriter,
 } = {}) {
   const sessionId = validatedSessionId(input);
   if (!sessionId || env.CONVERSATION_NAMER_WORKER === '1') return;
@@ -22,6 +24,9 @@ function queueNaming(input, {
       observe(sessionId, { env, recovery: { prompt: input.prompt, observedAt: now() } });
     }
     return;
+  }
+  if (state.status === 'done') {
+    return refreshActivity('prompt', input, state, { env, observedAt: now(), clientFactory, desktopWriter });
   }
   // The recovery observer owns the verified first prompt; a concurrent later hook must not replace it.
   if (state.recovered && state.status === 'pending') return;
@@ -46,9 +51,9 @@ function queueNaming(input, {
 }
 
 if (require.main === module) {
-  try { queueNaming(readStdinJson()); } catch (_) {
+  Promise.resolve().then(() => queueNaming(readStdinJson())).catch(() => {
     process.stderr.write('[conversation-namer-codex] Automatic naming was skipped.\n');
-  }
+  });
 }
 
 module.exports = { queueNaming };

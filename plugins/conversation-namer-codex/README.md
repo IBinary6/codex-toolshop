@@ -20,7 +20,7 @@ After a new conversation receives its first user message, the plugin asks a ligh
 MMDD｜Topic
 ```
 
-The program reads the conversation's `createdAt` and computes the date in `Asia/Shanghai`. The model writes the topic in the language of the first request and names the main subject and its goal or symptom. For example, `1107｜Chrome 启动页恢复` identifies the issue even if the implementation changes.
+The program reads the conversation's `createdAt` and computes the date using a fixed UTC+08:00 offset. The model writes the topic in the language of the first request and names the main subject and its goal or symptom. For example, `1107｜Chrome 启动页恢复` identifies the issue even if the implementation changes.
 
 Each startup conversation claims a naming job only once. Later messages, repeated hooks, resume, clear, and compaction do not rerun it. A background observer watches the first turn at startup, while `UserPromptSubmit` remains a direct entry point. Both paths share an atomic claim marker. For tasks created with `create_thread`, the first request may be a delegation message from `codex_app.create_thread` rather than a regular user message; the observer extracts it from the host's explicit envelope. It reads only the current task's first turn and does not infer a request from titles, previews, or other tasks.
 
@@ -34,13 +34,17 @@ Brief questions get titles when they identify a subject. Greetings and requests 
 
 ## Current work and progress in the sidebar
 
-The date and original topic form a permanent prefix. The suffix describes the current issue or deliverable and can include a stage, as in `1107｜Chrome 启动页恢复 - 批量删除回归 · 待验证`. If the work still covers the original subject, a stage alone is enough, as in `1107｜Chrome 启动页恢复 - 待验收`. A distinct new focus replaces the previous suffix and starts without a stage unless the new turn establishes one.
+The first date and original topic stay fixed. When a conversation has a user message or assistant reply on a later calendar day, the title shows both the first day and the latest active day. For example, `1109｜Chrome 启动页恢复` becomes `1109-1130｜Chrome 启动页恢复`. Further activity on December 1 replaces the end with `1201`. A range can cross New Year, as in `1231-0101`.
 
-On `Stop`, the same lightweight model checks the latest request and reply against the original subject, previous focus and stage. An intentional pivot with work underway can change the focus. A side question, plan, or repeated update keeps the existing title. The check uses the latest turn summary and has an App Server budget of up to 12 seconds. A missing response, unavailable RPC, or timeout preserves the existing title. Desktop changes are acknowledged through the host tool. CLI changes are read back after writing.
+`UserPromptSubmit` advances the date when a user sends a message. `PostToolUse` or `Stop` can advance it when a tool result or assistant reply arrives after midnight in the active turn. `Interrupt` can recover activity already saved in a canceled turn. Opening or resuming a conversation leaves the date alone. Activity on the last confirmed calendar day requires no date write. The date is updated before the progress check, so it also advances when that check keeps the current progress or is unavailable.
+
+The suffix describes the current issue or deliverable and can include a stage, as in `1109-1130｜Chrome 启动页恢复 - 批量删除回归 · 待验证`. If the work still covers the original subject, a stage alone is enough, as in `1109-1130｜Chrome 启动页恢复 - 待验收`. A date update preserves the suffix. A distinct new focus replaces the previous suffix and starts without a stage unless the new turn establishes one.
+
+On `Stop`, the same lightweight model checks the latest request and reply against the original subject, previous focus and stage. An intentional pivot with work underway can change the focus. A side question, plan, or repeated update keeps the existing suffix. The check uses the latest turn summary and has an App Server budget of up to 12 seconds. A missing response, unavailable RPC, or timeout preserves the suffix. Desktop changes are acknowledged through the host tool. CLI changes are read back after writing.
 
 When the desktop sends a follow-up from another conversation, the turn summary can omit the request. The plugin then reads the opening items of that same turn through `thread/items/list` and recognizes the host's follow-up envelope.
 
-Titles generated and confirmed by versions 0.1.13 and later are eligible. The plugin checks that the current title still matches its last confirmed title before proposing an update. Exact user-supplied titles and manually changed titles are excluded. Ask the assistant to stop updating the title for this conversation to opt out.
+Titles generated and confirmed by versions 0.1.13 and later are eligible. The plugin checks that the current title still matches its last confirmed title before proposing an update. Exact user-supplied titles and manually changed titles are excluded. “Please keep this conversation title unchanged” skips updates for that turn. To opt out for the rest of the conversation, say “Stop updating the title for this conversation.”
 
 ## Lightweight model and state
 
@@ -58,7 +62,7 @@ Set a model or timeout in the plugin's `PLUGIN_DATA/config.json` if needed:
 
 The executable follows the recognized host: desktop tasks on Windows or macOS use the Codex bundled with the desktop app, and CLI tasks use the CLI. If the host is unspecified, it searches for the CLI on `PATH` and for the desktop app. On other platforms with unrecognized desktop layouts, it retains the `PATH` launch path. It does not hard-code a username or version directory or switch hosts after a model call fails.
 
-`PLUGIN_DATA/sessions/` stores state indexed by a hash of the conversation ID and atomic claim markers. It does not store user messages or server diagnostics:
+`PLUGIN_DATA/sessions/` stores state indexed by a hash of the conversation ID and atomic claim markers. Confirmed automatic titles also record the last date as a full calendar date. It does not store user messages or server diagnostics:
 
 | State | Meaning |
 | --- | --- |

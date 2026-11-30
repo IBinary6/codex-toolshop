@@ -4,6 +4,7 @@ const { validatedSessionId } = require('./lib/guidance');
 const { readStdinJson } = require('./lib/protocol');
 const { claimStep, loadConfig, readState, writeState } = require('./lib/state');
 const { writeDesktopTitle } = require('./lib/desktop_title');
+const { refreshActivity } = require('./lib/activity');
 
 function readyTitle(state) {
   return state?.status === 'ready' && state.delivery === 'desktop'
@@ -14,7 +15,7 @@ function readyTitle(state) {
 }
 
 /**
- * 短回答在 Stop 投递首轮标题；后续轮次只按已确认的进展更新后缀。
+ * 短回答在 Stop 投递首轮标题。先确认日期，再根据该轮回复判断后缀。
  */
 async function deliverAtStop(input, {
   env = process.env, now = Date.now,
@@ -23,6 +24,7 @@ async function deliverAtStop(input, {
 } = {}) {
   const sessionId = validatedSessionId(input);
   if (!sessionId || env.CONVERSATION_NAMER_WORKER === '1') return null;
+  const observedAt = now();
   let state = readState(sessionId, env);
   if (['pending', 'started'].includes(state?.status)
       && claimStep(sessionId, 'desktop-wait', env)) {
@@ -39,9 +41,12 @@ async function deliverAtStop(input, {
   }
   if (state?.status === 'ready') {
     await deliverInitialTitle(sessionId, input.turn_id, state, { env, desktopWriter });
-  } else if (state?.status === 'done') {
+    state = readState(sessionId, env);
+  }
+  if (state?.status === 'done') {
+    await refreshActivity('stop', input, state, { env, observedAt, clientFactory, desktopWriter });
     const { refreshProgress } = require('./lib/progress');
-    await refreshProgress(input, state, { env, clientFactory, desktopWriter });
+    await refreshProgress(input, readState(sessionId, env), { env, clientFactory, desktopWriter });
   }
   return null;
 }
@@ -56,17 +61,38 @@ async function deliverInitialTitle(sessionId, turnId, state, { env, desktopWrite
 }
 
 /** Deliver long tasks on the next tool return; Stop handles short answers without waiting on the tool path. */
-async function deliverAfterTool(input, { env = process.env, desktopWriter = writeDesktopTitle } = {}) {
+async function deliverAfterTool(input, {
+  env = process.env, now = Date.now, clientFactory, desktopWriter = writeDesktopTitle,
+} = {}) {
   const sessionId = validatedSessionId(input);
   if (!sessionId || env.CONVERSATION_NAMER_WORKER === '1') return null;
-  await deliverInitialTitle(sessionId, input.turn_id, readState(sessionId, env), { env, desktopWriter });
+  const observedAt = now();
+  let state = readState(sessionId, env);
+  if (state?.status === 'ready') {
+    await deliverInitialTitle(sessionId, input.turn_id, state, { env, desktopWriter });
+    state = readState(sessionId, env);
+  }
+  if (input.hook_event_name === 'PostToolUse') {
+    await refreshActivity('tool', input, state, { env, observedAt, clientFactory, desktopWriter });
+  }
+  return null;
+}
+
+async function deliverAtInterrupt(input, {
+  env = process.env, now = Date.now, clientFactory, desktopWriter = writeDesktopTitle,
+} = {}) {
+  const sessionId = validatedSessionId(input);
+  if (!sessionId || env.CONVERSATION_NAMER_WORKER === '1') return null;
+  await refreshActivity('interrupt', input, readState(sessionId, env), {
+    env, observedAt: now(), clientFactory, desktopWriter,
+  });
   return null;
 }
 
 if (require.main === module) {
   const input = readStdinJson();
-  Promise.resolve().then(() => input?.hook_event_name === 'PostToolUse'
-    ? deliverAfterTool(input) : deliverAtStop(input)).catch(() => {});
+  const handler = { PostToolUse: deliverAfterTool, Stop: deliverAtStop, Interrupt: deliverAtInterrupt }[input?.hook_event_name];
+  if (handler) Promise.resolve().then(() => handler(input)).catch(() => {});
 }
 
-module.exports = { deliverAtStop, deliverAfterTool };
+module.exports = { deliverAtStop, deliverAfterTool, deliverAtInterrupt };
