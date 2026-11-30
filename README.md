@@ -256,7 +256,7 @@ codex plugin list --marketplace codex-toolshop --json
 
 ### Preparing a bundle for distribution
 
-From a maintainer checkout, run `python scripts/package-marketplace.py` to build `dist/codex-toolshop.zip` from the committed `HEAD`. Share that ZIP directly. While the repository is public, users can also download GitHub's source ZIP and run the same installer from the extracted root.
+From a maintainer checkout, run `python scripts/package-marketplace.py` to build `dist/codex-toolshop.zip` from the committed `HEAD`. Share that ZIP directly. CI also downloads the GitHub source ZIP for the same commit, verifies installation, and links it from the marketplace job's summary. While the repository is public, users can download that ZIP and run the same installer from the extracted root. Anyone who receives a copy of either ZIP can install it after the repository becomes private.
 
 ## Troubleshooting
 

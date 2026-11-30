@@ -130,11 +130,20 @@ jobs:
       - name: Verify offline installation and legacy marketplace migration
         run: python scripts/test_marketplace_bundle.py --archive dist/codex-toolshop.zip
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: codex-toolshop
-          path: dist/codex-toolshop.zip
-          if-no-files-found: error
+      - name: Download the repository ZIP for the checked-out commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The default checkout uses the push commit or the PR merge commit in this repository.
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$GITHUB_SHA"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/zipball/$commit" > "$RUNNER_TEMP/codex-toolshop-source.zip"
+
+      - name: Verify the downloadable repository ZIP
+        run: |
+          python scripts/test_marketplace_bundle.py --repository-archive "$RUNNER_TEMP/codex-toolshop-source.zip"
+          printf '[Download the tested marketplace ZIP](%s/%s/archive/%s.zip)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
   node18:
     # The plugins' hooks run on whatever Node the Codex host provides, and these declare ">=18" in package.json.

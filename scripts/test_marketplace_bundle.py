@@ -69,17 +69,23 @@ def check_marketplace(home, bundle):
     require(bundle.samefile(source["source"]), f"marketplace source is outside the extracted ZIP: {source}")
 
 
-def check_extracted_zip(archive, expansion, commit):
+def check_extracted_zip(archive, expansion, commit, *, repository_archive=False):
     with zipfile.ZipFile(archive) as package_zip:
         require(package_zip.comment.decode("ascii") == commit, "ZIP provenance does not match the Git revision")
         require(package_zip.testzip() is None, "ZIP contains corrupt entries")
+        roots = set()
+        excluded = {"", ".", "..", ".git", ".env", "node_modules"}
         for entry in package_zip.namelist():
             parts = entry.rstrip("/").split("/")
-            require(parts[0] == MARKETPLACE and not {"..", ".git", ".env", "node_modules"}.intersection(parts),
+            require("\\" not in entry and not excluded.intersection(parts) and (len(parts) > 1 or entry.endswith("/")),
                     f"unexpected ZIP path: {entry}")
+            roots.add(parts[0])
+        require(len(roots) == 1, "ZIP must contain one root directory")
+        root, = roots
+        require(repository_archive or root == MARKETPLACE, f"unexpected marketplace ZIP root: {root}")
         package_zip.extractall(expansion)
 
-    bundle = (expansion / MARKETPLACE).resolve()
+    bundle = (expansion / root).resolve()
     for path in ("README.md", "install-marketplace.py", "scripts/install_system_proxy_codex.py"):
         require((bundle / path).is_file(), f"missing {path} in the extracted ZIP")
     catalog = json.loads((bundle / CATALOG).read_bytes())
@@ -216,7 +222,9 @@ def test_legacy_migration(codex, bundle, source, scratch, env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", type=Path, required=True, help="ZIP produced by package-marketplace.py")
+    archives = parser.add_mutually_exclusive_group(required=True)
+    archives.add_argument("--archive", type=Path, help="ZIP produced by package-marketplace.py")
+    archives.add_argument("--repository-archive", type=Path, help="GitHub repository source ZIP for this commit")
     parser.add_argument("--repo", type=Path, default=ROOT, help="Git repository used to build the ZIP")
     parser.add_argument("--ref", default="HEAD", help="Git revision used to build the ZIP")
     args = parser.parse_args()
@@ -230,6 +238,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="toolshop-") as directory:
         scratch = Path(directory).resolve()
         version = run(codex, "--version", cwd=scratch, env=env).stdout.strip()
+        if args.repository_archive:
+            bundle, count = check_extracted_zip(args.repository_archive, scratch / "downloaded marketplace", commit,
+                                                repository_archive=True)
+            test_fresh_install(bundle, scratch, env)
+            test_bundled_proxy_installer(bundle, scratch, env)
+            print(f"Verified GitHub repository ZIP for {commit} with {count} plugins, clean and relocated "
+                  f"registration, and bundled System Proxy setup using {version}.")
+            return
+
         bundle, count = check_extracted_zip(args.archive, scratch / "released marketplace", commit)
         source = prepare_legacy_source(bundle, scratch, env)
         test_fresh_install(bundle, scratch, env)
