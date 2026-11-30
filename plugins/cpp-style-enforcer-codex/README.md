@@ -18,16 +18,12 @@ Legacy configuration remains supported. The Codex line-ending behavior does not 
 
 ## Installation
 
-1. Add the plugin marketplace:
+1. Extract the Toolshop bundle into a permanent directory and open a terminal in its root.
+
+2. Register the local marketplace and install this plugin:
 
 ```bash
-codex plugin marketplace add https://github.com/IBinary6/codex-toolshop.git
-```
-
-2. Install the plugin:
-
-```bash
-codex plugin add cpp-style-enforcer-codex@codex-toolshop
+python install-marketplace.py cpp-style-enforcer-codex
 ```
 
 3. Open a new Codex conversation to load the plugin. Approve its hooks in Codex if the host requests trust; no skill invocation or manual checking command is needed.

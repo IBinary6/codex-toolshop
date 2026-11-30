@@ -46,15 +46,14 @@ Managed clangd defaults to two asynchronous workers (`-j=2`) with background ind
 
 For read-only runtime diagnosis, use `node "<plugin-root>/scripts/serena-server.cjs" --doctor`. The complete `npm run test:serena-smoke` check includes isolated installation, MCP handshake, UI-disabled startup, temporary project activation, and a real symbol query. Normal use requires neither command.
 
-## Weekly updates
+## Runtime updates
 
-Tool runtimes and plugin source update separately:
+The tool runtimes check their upstream releases on the following schedule.
 
 - **CRG and Serena:** CRG schedules its update check after actual use; starting Serena schedules only Serena's check. Checks occur at most once every seven days of use and share installation locks. Candidates install in independent version directories. CRG must pass parser, refresh-adapter, and real MCP metadata-export checks; Serena must pass MCP/CLI and UI-disabled checks with a copy of the stable `serena_config.yml`, so the check sees the agent interface the user will get. The frontend intercepts individual Serena tools, so Serena 2 is accepted with `agent_interface: tools` (the default when the setting is absent, as in configurations created by 1.7.0) and refused with `agent_interface: REPL`. Only then does a version pointer change for later launches. A rejected candidate created by that update is deleted. Existing runtime directories remain available to sessions that selected them before an update.
 - **tgrep:** The separate `tgrep-search-codex` plugin owns official GitHub release checks, asset validation, and search-service verification. CodeMap does not duplicate them.
-- **Plugin source:** An installed copy from the official `codex-toolshop` Git marketplace can schedule a weekly native Codex marketplace refresh after graph access. It checks cache versions for already installed, enabled plugins from that marketplace without installing or enabling others. Source development copies do not trigger user-plugin upgrades.
 
-Updates never replace an active venv or remove the old version. Network, installation, or compatibility failures retain the old runtime and record a timestamp and error. Existing MCP processes do not restart mid-task; source updates require a later new task. If the Codex CLI is missing, a cache is locked, or native update fails, diagnostics retain the current cache without killing processes or deleting locked directories.
+Network, installation, or compatibility failures retain the old runtime and record a timestamp and error. Existing MCP processes continue to use their selected runtime. To update the plugin itself, run `python install-marketplace.py codemap-boost-codex` from the root of the newer offline bundle and open a new Codex task.
 
 After locating its script, each persistent launcher changes to the plugin data directory, including its child process, so Windows can replace plugin-cache directories later. This cwd is not the target project; graph calls still need the real `repo_root`, and Serena still needs target activation. Older running processes retain their original cwd until exit. If an old process holds a cache, finish the task and restart Codex normally.
 
@@ -63,20 +62,15 @@ These are use-triggered checks, not jobs running while the computer is off. No v
 ```bash
 node scripts/runtime-update.cjs --doctor
 node scripts/runtime-update.cjs --check-now
-node scripts/plugin-update.cjs --doctor
-node scripts/plugin-update.cjs --check-now
 ```
 
-`--doctor` is read-only; `--check-now` performs a check. `CODEMAP_BOOST_DISABLE_RUNTIME_UPDATES=1` disables automatic runtime updates, and `CODEX_TOOLSHOP_DISABLE_PLUGIN_UPDATES=1` disables automatic plugin-source refresh. Neither prevents initial preparation of a missing runtime.
+`--doctor` is read-only. `--check-now` performs a check. `CODEMAP_BOOST_DISABLE_RUNTIME_UPDATES=1` disables automatic runtime updates. Initial preparation of a missing runtime still runs when needed.
 
 ## Install and use
 
 The Codex desktop host must resolve `node` from its own PATH; an interactive terminal PATH is not proof. Node.js 18 or newer and Git are required. A standalone `codex` CLI is optional for old global-MCP migration and some doctor checks, not for the native launcher. `uv` is preferred to create a private Python 3.12 venv; without it, the plugin tries Python with `venv` in order: 3.12, 3.11, then current Python. Users need not preinstall CRG or Serena or run setup after normal installation.
 
-```bash
-codex plugin marketplace add https://github.com/IBinary6/codex-toolshop.git
-codex plugin add codemap-boost-codex@codex-toolshop
-```
+Extract the complete offline bundle and keep it in a local directory. From its root, use Python 3.11 or later to run `python install-marketplace.py codemap-boost-codex` and register the local marketplace. With the local marketplace already registered, the native install command is `codex plugin add codemap-boost-codex@codex-toolshop`.
 
 Open a new Codex task. The bundled `.mcp.json` starts two cross-platform Node entry points. CRG immediately offers tool and prompt-template discovery, preparing Python only on an actual backend request. Serena prepares its own isolated venv and stdio server. Discovery does not depend on post-start `SessionStart` registration; the primary agent and auto-spawned subagents can discover tools in that new task.
 

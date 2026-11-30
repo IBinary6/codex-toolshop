@@ -20,10 +20,6 @@ function otherLocations(root, plugin) {
     ...({
       'cpp-style-enforcer-codex': [[`${dir}/package-lock.json`, JSON_VERSION, 2, { first: 2 }]],
       'local-knowledge-codex': [[`${dir}/pyproject.toml`, /(version = ")([^"]+)(")/g, 1]],
-      'system-proxy-codex': [
-        ['scripts/install_system_proxy_codex.py', /(RELEASE_REF = "system-proxy-codex-v)([^"]+)(")/g, 1],
-        [`${dir}/README.md`, /(system-proxy-codex-v)(\d+\.\d+\.\d+)()/g, null],
-      ],
     })[plugin] || [],
   ];
   return all.filter(([file]) => fs.existsSync(path.join(root, file)));

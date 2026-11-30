@@ -62,7 +62,7 @@ async function main(argv = process.argv.slice(2)) {
     startedAt: new Date().toISOString(), checks: [], lifecycleEvents: [], idleObservations: [] };
   let child, finalError, seenProcesses = new Map();
   const env = { ...process.env, CODEX_HOME: path.join(temp, 'codex-home'), PLUGIN_DATA: args.dataDir,
-    CODEMAP_BOOST_DISABLE_RUNTIME_UPDATES: '1', CODEX_TOOLSHOP_DISABLE_PLUGIN_UPDATES: '1' };
+    CODEMAP_BOOST_DISABLE_RUNTIME_UPDATES: '1' };
   try {
     checked('git', ['init', '-q'], { cwd: fixture });
     checked('git', ['add', 'sample.py'], { cwd: fixture });

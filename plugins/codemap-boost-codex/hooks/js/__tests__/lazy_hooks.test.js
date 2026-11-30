@@ -8,7 +8,7 @@ const { spawnSync } = require('child_process');
 const { prepareCrgForRead } = require('../lib/codemap');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codemap-lazy-hooks-'));
-const pluginRoot = path.resolve(__dirname, '../../..');
+const sourceRoot = path.resolve(__dirname, '../../..');
 const oldDisable = process.env.CODEMAP_BOOST_DISABLE_GRAPH;
 function git(cwd, args) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -25,6 +25,9 @@ try {
   git(repo, ['-c', 'user.name=CodeMap Test', '-c', 'user.email=test@example.com',
     '-c', 'core.hooksPath=none', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture']);
 
+  const home = path.join(tmp, 'home');
+  const pluginRoot = path.join(home, 'plugins', 'cache', 'codex-toolshop', 'codemap-boost-codex', '1.0.0');
+  fs.cpSync(path.join(sourceRoot, 'hooks', 'js'), path.join(pluginRoot, 'hooks', 'js'), { recursive: true });
   const preload = path.join(tmp, 'preload.cjs');
   fs.writeFileSync(preload, `
 const fs = require('fs');
@@ -37,28 +40,31 @@ for (const name of ['cleanLegacyCrgHooks', 'cleanLegacyCrgGitHook', 'ensureAgent
   codemap[name] = () => true;
 }
 codemap.removeLegacyCrgMcp = () => ({ ok: true, changed: false });
-require(root + '/hooks/js/lib/plugin-updates').schedulePluginUpdate = () => {
-  fs.appendFileSync(process.env.CODEMAP_TEST_EVENTS, 'schedulePluginUpdate\\n');
-};
 const child = require('child_process');
 child.spawn = () => { fs.appendFileSync(process.env.CODEMAP_TEST_EVENTS, 'spawn\\n'); throw Error('unexpected spawn'); };
 `);
   const events = path.join(tmp, 'events');
-  for (const [name, toolInput] of [
-    ['session_start', {}],
-  ]) {
+  function runHook(name, input = {}) {
     const result = spawnSync(process.execPath,
       ['--require', preload, path.join(pluginRoot, 'hooks/js', `${name}.js`)], {
-        cwd: repo, encoding: 'utf8', input: JSON.stringify({ cwd: repo, tool_input: toolInput }),
+        cwd: repo, encoding: 'utf8', input: JSON.stringify({ cwd: repo, ...input }),
         env: { ...process.env, CODEMAP_TEST_PLUGIN: pluginRoot, CODEMAP_TEST_EVENTS: events,
-          CODEX_HOME: path.join(tmp, 'home'), PLUGIN_DATA: path.join(tmp, 'data') }, windowsHide: true,
+          CODEX_HOME: home, PLUGIN_DATA: path.join(tmp, 'data'),
+          CODEX_TOOLSHOP_DISABLE_PLUGIN_UPDATES: '0' }, windowsHide: true,
       });
     assert.strictEqual(result.status, 0, result.stderr);
     assert.strictEqual(result.stderr, '');
-    if (name === 'session_start') assert.match(JSON.parse(result.stdout).hookSpecificOutput.additionalContext, /code-review-graph/);
-    else assert.strictEqual(result.stdout, '');
-    assert.ok(!fs.existsSync(events), `${name} must not probe/install/build/spawn or schedule plugin installation`);
+    return JSON.parse(result.stdout).hookSpecificOutput;
   }
+  assert.match(runHook('session_start').additionalContext, /code-review-graph/);
+  assert.ok(!fs.existsSync(events), 'session start must not probe, install, build, or spawn');
+  assert.strictEqual(runHook('pre_graph_tool', {
+    tool_name: 'mcp__code_review_graph__query_graph_tool',
+    tool_input: { pattern: 'callers_of', target: 'first' },
+  }).permissionDecision, 'allow');
+  assert.strictEqual(fs.readFileSync(events, 'utf8'), 'prepareCrgForRead\n',
+    'a graph read from the installed cache prepares the graph without spawning marketplace refresh');
+  assert.ok(!fs.existsSync(path.join(home, 'plugins', 'data', 'codex-toolshop-updates')));
 
   const installs = [];
   const builds = [];

@@ -3,14 +3,10 @@
 
 from __future__ import annotations
 
-import json
-import os
-import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 
 import setup_proxy
 from session_start import CodexClient, SessionStartError, ensure_feature, validate_codex_version
@@ -20,69 +16,37 @@ class InstallError(RuntimeError):
     """Indicate plugin installation or Codex CLI failure."""
 
 
-class CommandRunner:
-    """Run the Codex CLI and parse stable text or JSON output."""
+PLUGIN_NAME = "system-proxy-codex"
+MARKETPLACE_NAME = "codex-toolshop"
 
-    def __init__(self, *, codex_home: Path | None = None):
-        """Resolve the Codex executable and prepare an isolated environment."""
 
-        executable = shutil.which("codex")
-        if not executable:
-            raise InstallError("codex command not found")
-        self.executable = executable
-        self.environment = os.environ.copy()
-        if codex_home:
-            self.environment["CODEX_HOME"] = str(codex_home)
+def install_plugin(home: Path, plugin_root: Path) -> str:
+    """Register the bundled marketplace or use the copy in this Codex home's cache."""
 
-    def run(self, arguments: Sequence[str]) -> str:
-        """Run a Codex subcommand and retain actionable failure diagnostics."""
-
+    bundle_root = plugin_root.parent.parent
+    bundle_installer = bundle_root / "install-marketplace.py"
+    if (plugin_root == bundle_root / "plugins" / PLUGIN_NAME
+            and (bundle_root / ".agents" / "plugins" / "marketplace.json").is_file()
+            and bundle_installer.is_file()):
         try:
             result = subprocess.run(
-                [self.executable, *arguments],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=self.environment,
+                [sys.executable, str(bundle_installer), "--codex-home", str(home), PLUGIN_NAME],
+                cwd=bundle_root,
             )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise InstallError(f"Codex command execution failed: {error}") from error
+        except OSError as error:
+            raise InstallError(f"Cannot run the offline marketplace installer: {error}") from error
         if result.returncode != 0:
-            diagnostic = (result.stderr or result.stdout).strip()
-            raise InstallError(f"codex {' '.join(arguments)} failed: {diagnostic or result.returncode}")
-        return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.stdout)
+            raise InstallError(f"Offline marketplace installation failed (exit {result.returncode})")
+        return f"Installed or refreshed {PLUGIN_NAME} from the local marketplace."
 
-    def json(self, arguments: Sequence[str]) -> dict[str, Any]:
-        """Parse JSON output that may contain a Codex terminal prefix."""
+    cache = home / "plugins" / "cache" / MARKETPLACE_NAME / PLUGIN_NAME
+    if plugin_root.parent == cache.resolve() and (plugin_root / ".codex-plugin" / "plugin.json").is_file():
+        return f"Using the cached {PLUGIN_NAME} files in {home}."
 
-        output = self.run(arguments)
-        start = output.find("{")
-        if start < 0:
-            raise InstallError(f"codex {' '.join(arguments)} did not return JSON")
-        try:
-            value = json.loads(output[start:])
-        except json.JSONDecodeError as error:
-            raise InstallError(f"Invalid Codex JSON output: {error}") from error
-        if not isinstance(value, dict):
-            raise InstallError("Codex JSON output must be an object")
-        return value
-
-
-def install_plugin(runner: CommandRunner) -> None:
-    """Idempotently add or upgrade the marketplace and refresh the plugin."""
-
-    listed = runner.json(["plugin", "marketplace", "list", "--json"])
-    marketplaces = listed.get("marketplaces", [])
-    exists = any(
-        isinstance(item, dict) and item.get("name") == setup_proxy.MARKETPLACE_NAME
-        for item in marketplaces
+    raise InstallError(
+        f"Extract the complete offline bundle and run `python install-marketplace.py {PLUGIN_NAME}` "
+        "from its root, or use --skip-plugin-install to configure this Codex home directly."
     )
-    if exists:
-        runner.run(["plugin", "marketplace", "upgrade", setup_proxy.MARKETPLACE_NAME])
-    else:
-        runner.run(["plugin", "marketplace", "add", setup_proxy.MARKETPLACE_URL])
-    runner.run(["plugin", "add", setup_proxy.PLUGIN_ID])
 
 
 def _print_settings(settings: setup_proxy.ProxySettings) -> None:
@@ -100,7 +64,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         required = ".".join(str(part) for part in setup_proxy.MIN_PYTHON)
         print(f"Error: Python {required} or later is required", file=sys.stderr)
         return 2
-    parser = setup_proxy.build_parser()
+    parser = setup_proxy.build_parser(
+        description="Install System Proxy from the local Codex Toolshop bundle and configure the Codex proxy",
+        epilog=f"Install or update from the bundle root with `python install-marketplace.py {PLUGIN_NAME}`.",
+    )
     args = parser.parse_args(argv)
     try:
         setup_proxy.validate_arguments(args)
@@ -109,8 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Python: {sys.version.split()[0]}")
             print(f"CODEX_HOME: {home}")
             print(f"Platform: {sys.platform}")
-        runner = CommandRunner(codex_home=home)
-        client = CodexClient([runner.executable], codex_home=home)
+        client = CodexClient(codex_home=home)
 
         if args.dry_run:
             version = client.version()
@@ -118,8 +84,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             client.feature_enabled("respect_system_proxy")
             print(f"DRY RUN: Codex CLI {version} supports respect_system_proxy")
         elif not args.skip_plugin_install:
-            install_plugin(runner)
-            print("Installed or refreshed system-proxy-codex.")
+            print(install_plugin(home, Path(__file__).resolve().parents[1]))
 
         if not args.config_only:
             settings = setup_proxy.resolve_proxy_settings(

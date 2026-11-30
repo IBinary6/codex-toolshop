@@ -102,6 +102,40 @@ jobs:
         working-directory: plugins/system-proxy-codex
         run: npm test
 
+  marketplace-bundle:
+    name: Build and test the offline marketplace ZIP
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the Codex CLI used by the offline test
+        run: npm install --global @openai/codex@0.171.0
+
+      - name: Package the checked-out commit
+        run: python scripts/package-marketplace.py --output dist/codex-toolshop.zip
+
+      - name: Verify offline installation and legacy marketplace migration
+        run: python scripts/test_marketplace_bundle.py --archive dist/codex-toolshop.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-toolshop
+          path: dist/codex-toolshop.zip
+          if-no-files-found: error
+
   node18:
     # The plugins' hooks run on whatever Node the Codex host provides, and these declare ">=18" in package.json.
     name: Node 18, the declared minimum, on ubuntu-latest

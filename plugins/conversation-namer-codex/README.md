@@ -4,9 +4,10 @@ Generate consistent Codex conversation titles that are easy to scan in the sideb
 
 ## Installation
 
+From the root of the extracted Toolshop bundle, run:
+
 ```text
-codex plugin marketplace add https://github.com/IBinary6/codex-toolshop.git
-codex plugin add conversation-namer-codex@codex-toolshop
+python install-marketplace.py conversation-namer-codex
 ```
 
 The plugin requires Node.js 18 or later and a signed-in `codex` CLI available on `PATH` (the current interface was verified with 0.151.0). It supports Windows and macOS. After installation or an update, trust the changed hooks in Codex and create a new conversation to enable automatic naming.

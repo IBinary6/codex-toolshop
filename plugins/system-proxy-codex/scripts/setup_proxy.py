@@ -27,9 +27,6 @@ DEFAULT_NO_PROXY = ("localhost", "127.0.0.1", "::1")
 MANAGED_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 MIN_PYTHON = (3, 10)
 MIN_CODEX_VERSION = (0, 146, 1)
-MARKETPLACE_NAME = "codex-toolshop"
-MARKETPLACE_URL = "https://github.com/IBinary6/codex-toolshop.git"
-PLUGIN_ID = "system-proxy-codex@codex-toolshop"
 
 
 class ProxySetupError(RuntimeError):
@@ -639,10 +636,12 @@ def codex_home_from_env(value: str | None = None) -> Path:
     return Path(raw).expanduser().resolve() if raw else (Path.home() / ".codex").resolve()
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(
+    *, description: str = "Configure the Codex system proxy and .env", epilog: str | None = None
+) -> argparse.ArgumentParser:
     """Create the public CLI argument parser."""
 
-    parser = argparse.ArgumentParser(description="Configure the Codex system proxy and .env")
+    parser = argparse.ArgumentParser(description=description, epilog=epilog)
     exclusive = parser.add_mutually_exclusive_group()
     exclusive.add_argument("--port", type=int, help="Use a custom proxy port on 127.0.0.1")
     exclusive.add_argument("--proxy-url", help="Use one address for HTTP/HTTPS/ALL_PROXY")
@@ -651,8 +650,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--all-proxy-url")
     parser.add_argument("--codex-home")
     parser.add_argument("--config-only", action="store_true")
-    parser.add_argument("--skip-plugin-install", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip-plugin-install", action="store_true", help="Configure Codex without installing the plugin")
+    parser.add_argument("--dry-run", action="store_true", help="Inspect the proposed settings without installing or writing configuration")
     parser.add_argument("--verbose", action="store_true")
     return parser
 

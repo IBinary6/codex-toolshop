@@ -2,17 +2,19 @@
 
 `codex-toolshop` is a Codex plugin marketplace maintained by IBinary6 for reverse engineering, debugging, code search, project conventions, agent dispatch, and local knowledge. Install plugins as needed; scripts and host hooks handle routine setup and maintenance.
 
-`main` is the authoritative development and release branch. Marketplace source updates follow the repository's default `main` branch.
+`main` is the development branch. Users install and update plugins manually from a local copy of the marketplace.
 
 ## Quick start
 
-Add the marketplace once:
+Get the Toolshop ZIP from the maintainer and extract the **whole bundle** to a directory you intend to keep, for example `D:\Tools\codex-toolshop`. Open a terminal in the folder containing `install-marketplace.py`. With Python 3.11+ and the Codex CLI on your PATH, register the bundle and install the plugins you want:
 
 ```bash
-codex plugin marketplace add https://github.com/IBinary6/codex-toolshop.git
+python install-marketplace.py codemap-boost-codex tgrep-search-codex
 ```
 
-Install the plugins you need:
+Use `py -3` on Windows or `python3` on macOS/Linux if that is how you run Python 3.11+. Codex records the extracted directory as a local marketplace. The bundle can be shared as a file and installed after the development repository becomes private. Features that download an upstream tool or use a provider still require access to that service.
+
+Once registered, you can add individual plugins at any time:
 
 ```bash
 codex plugin add dbg-codex@codex-toolshop
@@ -139,7 +141,7 @@ Use agent-dispatch-setup to show the current project's effective dispatch policy
 
 ## Using CodeMap Boost
 
-CodeMap/Serena and tgrep runtimes can check upstream stable releases weekly, validate candidates in separate directories, and use them for later launches; failures preserve the previous version. CodeMap also calls the native Codex update entry weekly for installed plugins from the official `codex-toolshop` marketplace. It does not wake the computer when unused. See the [CodeMap documentation](plugins/codemap-boost-codex/README.md) for update controls and read-only status commands.
+CodeMap checks the PyPI releases of `code-review-graph` and `serena-agent`. tgrep checks the tgrep project's own releases. These runtime checks can run weekly and validate candidates before using them. The Toolshop plugin wrappers are updated manually from a new bundle. See the [CodeMap documentation](plugins/codemap-boost-codex/README.md) for runtime update controls.
 
 Native MCP launchers and hooks perform the following:
 
@@ -237,25 +239,24 @@ py -3 -m pip install clang-format==18.1.8
 
 ## Updating installed plugins
 
-When new marketplace versions are available:
+**Existing users, including users of the old Git marketplace:** finish active Codex tasks and close the desktop app. Extract the new ZIP into a permanent directory and run this command from its root:
 
 ```bash
-codex plugin marketplace upgrade codex-toolshop
-codex plugin add dbg-codex@codex-toolshop
-codex plugin add codemap-boost-codex@codex-toolshop
-codex plugin add tgrep-search-codex@codex-toolshop
-codex plugin add cpp-style-enforcer-codex@codex-toolshop
-codex plugin add agent-dispatch-codex@codex-toolshop
-codex plugin add local-knowledge-codex@codex-toolshop
-codex plugin add conversation-namer-codex@codex-toolshop
-codex plugin add system-proxy-codex@codex-toolshop
+python install-marketplace.py
 ```
 
-Restart Codex or open a new task. Check installed versions with:
+This registers the local folder under the existing `codex-toolshop` name and refreshes the plugins you previously enabled. Explicit plugin arguments also enable those plugins. Merely updating the old Git marketplace leaves the Git registration active, so do the migration once on **each user's machine**. Subsequent updates use the same command from the next extracted bundle. Codex needs the registered folder for future installs.
+
+The installer uses the native marketplace commands (tested with Codex CLI 0.171.0). If registering the new folder or updating a plugin fails, correct the reported error and rerun the same command from the permanent folder. Reopen Codex and review any changed hooks it flags. To inspect the marketplace source and installed versions:
 
 ```bash
-codex plugin list
+codex plugin marketplace list --json
+codex plugin list --marketplace codex-toolshop --json
 ```
+
+### Preparing a bundle for distribution
+
+From a maintainer checkout, run `python scripts/package-marketplace.py` to build `dist/codex-toolshop.zip` from the committed `HEAD`. Share that ZIP directly. While the repository is public, users can also download GitHub's source ZIP and run the same installer from the extracted root.
 
 ## Troubleshooting
 

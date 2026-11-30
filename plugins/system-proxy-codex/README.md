@@ -4,50 +4,27 @@ Use an existing local system proxy with Codex to reduce repeated `Reconnecting..
 
 ## Installation
 
-```text
-codex plugin marketplace add https://github.com/IBinary6/codex-toolshop.git
-codex plugin add system-proxy-codex@codex-toolshop
-```
+Extract the complete offline bundle to a local directory. From its root, run `python install-marketplace.py system-proxy-codex` to register the local marketplace and install the plugin. With the local marketplace already registered, the native install command is `codex plugin add system-proxy-codex@codex-toolshop`.
 
 The first plugin load only enables `features.respect_system_proxy` in `$CODEX_HOME/config.toml`; it does not rewrite `.env` automatically. Fully quit and reopen Codex afterward.
 
 ## Configure `.env` and `config.toml`
 
-Requires Python 3.10 or later. Use `python3` on macOS and `py -3` on Windows. The plugin's own hooks also find versioned names such as `python3.12`, Homebrew and python.org locations, and uv-managed interpreters; set `SYSTEM_PROXY_PYTHON` to choose one explicitly:
+The combined installer installs System Proxy from the local marketplace and applies the proxy settings. Run it from the extracted bundle's root with Python 3.11 or later. Existing installations can use Python 3.10 or later with `--skip-plugin-install` to configure Codex or with `--dry-run` to inspect the proposed settings.
 
 ```text
-# macOS
-python3 install_system_proxy_codex.py
-python3 install_system_proxy_codex.py --port 7890
+# macOS / Linux
+python3 scripts/install_system_proxy_codex.py --dry-run
+python3 scripts/install_system_proxy_codex.py
+python3 scripts/install_system_proxy_codex.py --port 7890
 
 # Windows
-py -3 install_system_proxy_codex.py
-py -3 install_system_proxy_codex.py --port 7890
+python scripts/install_system_proxy_codex.py --dry-run
+python scripts/install_system_proxy_codex.py
+python scripts/install_system_proxy_codex.py --port 7890
 ```
 
-Script source:
-
-The remote commands below require the matching release tag to be published. For an unreleased checkout, run the repository's local `scripts/install_system_proxy_codex.py` instead; it uses the bundled components.
-
-```text
-https://raw.githubusercontent.com/IBinary6/codex-toolshop/system-proxy-codex-v0.1.4/scripts/install_system_proxy_codex.py
-```
-
-Download into the current directory and review before running. For example, on macOS:
-
-```text
-python3 -c "import urllib.request; open('install_system_proxy_codex.py','wb').write(urllib.request.urlopen('https://raw.githubusercontent.com/IBinary6/codex-toolshop/system-proxy-codex-v0.1.4/scripts/install_system_proxy_codex.py').read())"
-python3 install_system_proxy_codex.py --dry-run
-python3 install_system_proxy_codex.py
-```
-
-On Windows, replace `python3` with `py -3`. After verifying that you trust the repository URL, you can also run the bootstrap directly:
-
-```text
-python3 -c "import urllib.request; exec(compile(urllib.request.urlopen('https://raw.githubusercontent.com/IBinary6/codex-toolshop/system-proxy-codex-v0.1.4/scripts/install_system_proxy_codex.py').read(), 'install_system_proxy_codex.py', 'exec'))"
-```
-
-The standalone release script is pinned to `system-proxy-codex-v0.1.4` and verifies downloaded components with SHA-256 before execution.
+The plugin hooks find versioned Python names such as `python3.12`, Homebrew and python.org locations, and uv-managed interpreters. Set `SYSTEM_PROXY_PYTHON` to choose one explicitly.
 
 After installing the plugin, you can also ask Codex:
 

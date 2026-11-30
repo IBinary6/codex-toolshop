@@ -2,7 +2,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 
 const root = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(root, '..', '..');
@@ -39,18 +38,9 @@ function main() {
   assert(hookText.includes('${PLUGIN_ROOT}'), 'hook must use PLUGIN_ROOT');
   assert(!/[A-Za-z]:[\\/]/.test(hookText), 'hook must not contain absolute Windows paths');
   assert(!fs.existsSync(path.join(root, 'scripts', 'setup-system-proxy.ps1')), 'PowerShell setup scripts are not allowed');
-  const bootstrap = fs.readFileSync(path.join(repoRoot, 'scripts', 'install_system_proxy_codex.py'), 'utf8');
-  const expectedReleaseRef = `system-proxy-codex-v${releaseVersion}`;
-  assert(bootstrap.includes(`RELEASE_REF = "${expectedReleaseRef}"`),
-    'bootstrap release ref must match the plugin version');
-  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  const releaseRefs = [...readme.matchAll(/system-proxy-codex-v\d+\.\d+\.\d+/g)]
-    .map((match) => match[0]);
-  assert(releaseRefs.length > 0 && releaseRefs.every((ref) => ref === expectedReleaseRef),
-    'README release refs must match the plugin version');
+  assert(fs.existsSync(path.join(repoRoot, 'scripts', 'install_system_proxy_codex.py')), 'offline wrapper is missing');
   for (const name of ['setup_proxy.py', 'session_start.py', 'install_system_proxy_codex.py']) {
-    const digest = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'scripts', name))).digest('hex');
-    assert(bootstrap.includes(`"${name}": "${digest}"`), `bootstrap hash is stale for ${name}`);
+    assert(fs.existsSync(path.join(root, 'scripts', name)), `bundled component is missing: ${name}`);
   }
   console.log('check-plugin PASS');
 }

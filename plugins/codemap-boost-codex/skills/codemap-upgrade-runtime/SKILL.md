@@ -27,5 +27,5 @@ The default update source is official PyPI. Serena's initial compatibility basel
 - Keep venvs versioned and independent. Do not upgrade an active environment in place, move its directory, overlay a backup, or delete locked files.
 - Do not modify PATH, user site-packages, project graphs/configuration, user MCP registrations, or CC Switch settings.
 - `CODEMAP_BOOST_DISABLE_RUNTIME_UPDATES=1` explicitly disables automatic runtime updates; report this state instead of silently overriding it.
-- Plugin source updates are separate: `scripts/plugin-update.cjs --doctor|--check-now` uses Codex's native update flow for the configured official codex-toolshop marketplace. Do not confuse a marketplace refresh with runtime validation.
+- To update the plugin source, run `python install-marketplace.py codemap-boost-codex` from the newer offline bundle's root and open a new task. Use the runtime doctor above to check the active CRG and Serena versions.
 - tgrep owns its release checks in `tgrep-search-codex`; use that plugin's doctor/update commands when investigating text-search version changes.

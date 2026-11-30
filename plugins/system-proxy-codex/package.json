@@ -1,6 +1,6 @@
 {
   "name": "system-proxy-codex",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Codex system proxy bootstrap and safe Python .env configuration.",
   "private": true,
   "engines": {

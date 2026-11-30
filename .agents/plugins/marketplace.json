@@ -20,7 +20,7 @@
     },
     {
       "name": "codemap-boost-codex",
-      "version": "0.1.52",
+      "version": "0.1.53",
       "description": "CodeMap semantic graph search with synchronized graph-read barriers and complementary tgrep text-search routing.",
       "source": {
         "source": "local",
@@ -62,7 +62,7 @@
     },
     {
       "name": "system-proxy-codex",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "description": "Automatically enables Codex system-proxy support and provides a Python setup command for safe .env proxy configuration.",
       "source": {
         "source": "local",

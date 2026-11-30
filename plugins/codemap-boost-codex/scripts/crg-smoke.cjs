@@ -135,7 +135,7 @@ async function main() {
   checked('git', ['add', 'sample.py'], { cwd: fixture });
   checked('git', ['-c', 'user.name=CodeMap Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'fixture'], { cwd: fixture });
   checked('git', ['worktree', 'add', '--detach', linked, 'HEAD'], { cwd: fixture });
-  const env = { ...process.env, CODEX_HOME: path.join(temp, 'codex-home'), PLUGIN_DATA: args.dataDir, CODEMAP_BOOST_DISABLE_RUNTIME_UPDATES: '1', CODEX_TOOLSHOP_DISABLE_PLUGIN_UPDATES: '1', CRG_TOOLS: args.filter };
+  const env = { ...process.env, CODEX_HOME: path.join(temp, 'codex-home'), PLUGIN_DATA: args.dataDir, CODEMAP_BOOST_DISABLE_RUNTIME_UPDATES: '1', CRG_TOOLS: args.filter };
   const hook = (name, input) => {
     const result = checked(process.execPath, [path.join(args.pluginRoot, 'scripts', 'run-hook.cjs'), name], { cwd: fixture, env, input: JSON.stringify(input), timeout: 600000 });
     return result.trim() ? JSON.parse(result) : {};

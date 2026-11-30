@@ -116,8 +116,6 @@ async function main() {
   if (!prepareCrgForRead(root, { diagnostics: refreshDiagnostics })) {
     return deny(refreshFailureReason(refreshDiagnostics));
   }
-  // Schedule source refresh checks only for actual graph use, independently of the runtime-preparation shared lock.
-  try { require('./lib/plugin-updates').schedulePluginUpdate(); } catch (_) {}
   const toolInput = input && input.tool_input && typeof input.tool_input === 'object'
     ? input.tool_input
     : {};

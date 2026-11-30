@@ -66,7 +66,6 @@ for (const name of ['isCodeMapEnabled', 'canUseCrg', 'refreshCrgSync', 'prepareC
     return true;
   };
 }
-require(process.env.CODEMAP_SCOPE_UPDATES).schedulePluginUpdate = () => {};
 `);
 
   let invocation = 0;
@@ -81,7 +80,6 @@ require(process.env.CODEMAP_SCOPE_UPDATES).schedulePluginUpdate = () => {};
       PLUGIN_DATA: data,
       CODEMAP_BOOST_DISABLE_BACKGROUND: '1',
       CODEMAP_SCOPE_LIBRARY: path.join(hooksDir, 'lib', 'codemap.js'),
-      CODEMAP_SCOPE_UPDATES: path.join(hooksDir, 'lib', 'plugin-updates.js'),
       CODEMAP_SCOPE_EVENTS: eventFile,
     };
     delete env.CODEMAP_BOOST_DISABLE_GRAPH;

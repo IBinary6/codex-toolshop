@@ -7,6 +7,8 @@ description: Configure or inspect Codex proxy settings, including Clash Verge Re
 
 Use this skill when the user asks to configure, inspect, repair, or change the Codex proxy or mentions repeated `Reconnecting...` attempts.
 
+For installation or updates, run `python install-marketplace.py system-proxy-codex` from the root of the complete offline bundle. With its local marketplace already registered, the native command is `codex plugin add system-proxy-codex@codex-toolshop`. For configuration from an installed plugin, use the commands below with `--skip-plugin-install`.
+
 ## Workflow
 
 1. Resolve this skill's plugin root by moving two directories up from this `SKILL.md`.
