@@ -211,8 +211,8 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Coding",
-      "version": "0.1.6",
-      "description": "Automatically prepare tgrep, maintain a background index per Git worktree, and provide text search with live-scan verification."
+      "version": "0.1.7",
+      "description": "Automatically prepare tgrep and provide indexed text search with live scans for Windows linked worktrees."
     }
   ]
 }

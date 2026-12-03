@@ -28,13 +28,26 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { ret
 function canonical(dir) { return process.platform === 'win32' ? fs.realpathSync.native(dir) : fs.realpathSync(dir); }
 function context(cwd, explicitRoot) {
   const start = canonical(explicitRoot || cwd);
-  const git = spawnSync('git', ['-C', start, 'rev-parse', '--show-toplevel'], { ...hidden, encoding: 'utf8', timeout: 3000 });
-  const root = git.status === 0 ? canonical(git.stdout.trim()) : start;
-  if (git.status !== 0 && !explicitRoot) return null;
+  const args = ['-C', start, 'rev-parse', '--show-toplevel'];
+  if (process.platform === 'win32') args.push('--absolute-git-dir', '--git-common-dir');
+  const git = spawnSync('git', args, { ...hidden, encoding: 'utf8', timeout: 3000 });
+  const isGit = git.status === 0;
+  if (!isGit && !explicitRoot) return null;
+  const [top, gitDir, commonDir] = isGit ? git.stdout.trimEnd().split(/\r?\n/) : [];
+  const root = isGit ? canonical(top) : start;
+  // On Windows, ordinary tgrep serve pins its root until exit. A linked
+  // worktree has its own Git directory but shares its repository's common one.
+  const canServe = isGit && (process.platform !== 'win32' || sameGitDirectory(start, gitDir, commonDir));
   const key = hash(process.platform === 'win32' ? root.toLowerCase() : root);
   const dir = path.join(home(), 'worktrees', key);
   const version = selectedRelease().version;
-  return { root, dir, version, index: updates.indexForVersion(dir, version), git: git.status === 0 };
+  return { root, dir, version, index: updates.indexForVersion(dir, version), git: isGit, canServe };
+}
+function sameGitDirectory(cwd, gitDir, commonDir) {
+  if (!gitDir || !commonDir) return false;
+  try {
+    return canonical(path.resolve(cwd, gitDir)).toLowerCase() === canonical(path.resolve(cwd, commonDir)).toLowerCase();
+  } catch { return false; }
 }
 // Windows refuses to create, rename or remove a directory whose deletion is still completing (another process, a
 // virus scanner or the search indexer holds a handle for a moment) with EPERM, EACCES or EBUSY. That is contention.
@@ -155,14 +168,15 @@ function rpc(port, request, timeout = 1500) {
   return new Promise((resolve, reject) => {
     let data = '';
     const socket = net.createConnection({ host: '127.0.0.1', port });
-    const fail = e => { socket.destroy(); reject(e); };
-    socket.setTimeout(timeout, () => fail(new Error('RPC timeout')));
+    const finish = () => { clearTimeout(timer); socket.destroy(); };
+    const fail = e => { finish(); reject(e); };
+    const timer = setTimeout(() => fail(new Error('RPC timeout')), timeout);
     socket.on('error', fail);
     socket.on('connect', () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on('data', chunk => {
       data += chunk;
       if (data.length > 1024 * 1024) return fail(new Error('RPC response too large'));
-      if (data.includes('\n')) { socket.destroy(); try { resolve(JSON.parse(data.split('\n')[0])); } catch (e) { reject(e); } }
+      if (data.includes('\n')) { finish(); try { resolve(JSON.parse(data.split('\n')[0])); } catch (e) { reject(e); } }
     });
     socket.on('end', () => { if (!data.includes('\n')) fail(new Error('RPC closed')); });
   });
@@ -175,20 +189,103 @@ async function managed(ctx, action = 'status') {
     return answer.root === ctx.root && answer.id === state.id && answer.pid === state.pid ? answer : null;
   } catch { return null; }
 }
+function stopRecord(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    if (e.code === 'ENOENT') return undefined;
+    // Do not include parse errors that can quote private management state.
+    throw new Error(`cannot verify tgrep stop: cannot read ${file}`);
+  }
+}
+function stopPid(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) throw new Error('cannot verify tgrep stop: invalid process record');
+  try { process.kill(pid, 0); return true; } catch (e) {
+    if (e.code === 'ESRCH') return false;
+    if (e.code === 'EPERM') return true;
+    throw new Error(`cannot verify tgrep stop: cannot check PID ${pid} (${e.code})`);
+  }
+}
+function discoverStopPids(ctx, pids) {
+  // Legacy supervisors acknowledge stop without a child PID. Watch their on-disk
+  // discovery and every version in this root, including a surviving orphan.
+  const indexes = path.join(ctx.dir, 'indexes');
+  let versions;
+  try { versions = fs.readdirSync(indexes, { withFileTypes: true }); } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    versions = [];
+  }
+  const dirs = [path.join(ctx.dir, 'index'), ...versions.filter(v => v.isDirectory()).map(v => path.join(indexes, v.name))];
+  for (const dir of dirs) {
+    const info = stopRecord(path.join(dir, 'serve.json'));
+    if (info !== undefined) pids.add(info?.pid);
+  }
+}
+async function stop(ctx) {
+  const deadline = performance.now() + 10000;
+  const managerFile = path.join(ctx.dir, 'manager.json');
+  const serviceLock = path.join(ctx.dir, 'service.lock');
+  const pids = new Set();
+  const requests = new Set();
+  let acknowledged = false;
+  let problem;
+  do {
+    const manager = stopRecord(managerFile);
+    if (manager !== undefined) {
+      if (manager?.root !== ctx.root) throw new Error('cannot verify tgrep stop: manager root mismatch');
+      pids.add(manager.pid);
+    }
+    const owner = stopRecord(path.join(serviceLock, 'owner.json'));
+    if (owner !== undefined) pids.add(owner?.pid);
+    discoverStopPids(ctx, pids);
+    for (const pid of pids) if (!stopPid(pid)) pids.delete(pid);
+
+    const lockInfo = fs.statSync(serviceLock, { throwIfNoEntry: false });
+    const starting = owner === undefined && lockInfo && Date.now() - lockInfo.mtimeMs <= 30000;
+    if (!pids.size && !starting) return acknowledged;
+
+    if (manager && pids.has(manager.pid) && !requests.has(manager.id)) {
+      if (typeof manager.id !== 'string' || typeof manager.token !== 'string' ||
+          !Number.isInteger(manager.port) || manager.port < 1 || manager.port > 65535) {
+        throw new Error('cannot verify tgrep stop: invalid live manager record');
+      }
+      requests.add(manager.id);
+      try {
+        // Older managers may spend up to the default RPC timeout querying status before acknowledging.
+        const timeout = Math.max(1, Math.min(2500, deadline - performance.now()));
+        const answer = await rpc(manager.port, { token: manager.token, action: 'stop' }, timeout);
+        if (answer?.root !== ctx.root || answer.id !== manager.id || answer.pid !== manager.pid) {
+          throw new Error('manager identity mismatch');
+        }
+        if (answer.childPid != null) pids.add(answer.childPid);
+        acknowledged = true;
+      } catch (e) {
+        problem = e instanceof SyntaxError ? 'invalid stop reply' : e.message;
+      }
+    }
+    await sleep(50);
+  } while (performance.now() < deadline);
+  throw new Error(`cannot verify tgrep stop for ${ctx.root}: timed out waiting for shutdown` +
+    (pids.size ? ` (PIDs ${[...pids].join(', ')})` : '') + (problem ? `; ${problem}` : ''));
+}
 function start(ctx) {
-  fs.mkdirSync(ctx.dir, { recursive: true, mode: 0o700 });
-  const child = spawn(process.execPath, [SELF, '_supervise', ctx.root], { ...hidden, detached: true, stdio: 'ignore', env: process.env });
+  if (!ctx.git) return;
+  if (ctx.canServe) fs.mkdirSync(ctx.dir, { recursive: true, mode: 0o700 });
+  else if (fs.existsSync(executable())) return;
+  const args = ctx.canServe ? ['_supervise', ctx.root] : ['_install'];
+  const child = spawn(process.execPath, [SELF, ...args], {
+    ...hidden, detached: true, stdio: 'ignore', cwd: os.tmpdir(),
+    env: { ...process.env, TGREP_SEARCH_HOME: home() }
+  });
   child.on('error', () => {});
   child.unref();
 }
 async function supervise(root) {
   const ctx = context(root, root);
-  if (!ctx?.git || ctx.root !== canonical(root)) return;
+  if (!ctx?.canServe || ctx.root !== canonical(root)) return;
   const unlock = lock(path.join(ctx.dir, 'service.lock'));
   if (!unlock) return;
   const serviceRelease = updates.releaseForVersion(home(), ctx.version);
   let resumedIndex = true;
-  let child, phase = 'installing', failure = null, lastTouch = Date.now(), closing = false;
+  let child, childClosed, phase = 'installing', failure = null, lastTouch = Date.now(), closing = false;
   const id = crypto.randomUUID(), token = crypto.randomBytes(32).toString('hex');
   const idleMs = Math.max(5000, Number(process.env.TGREP_IDLE_MS) || 30 * 60 * 1000);
   const server = net.createServer(socket => {
@@ -202,6 +299,11 @@ async function supervise(root) {
       socket.pause();
       let request; try { request = JSON.parse(input.split('\n')[0]); } catch { return socket.destroy(); }
       if (request.token !== token) return socket.destroy();
+      if (request.action === 'stop') {
+        socket.end(`${JSON.stringify({ root: ctx.root, pid: process.pid, id, childPid: child?.pid ?? null })}\n`);
+        shutdown();
+        return;
+      }
       if (request.action === 'touch') lastTouch = Date.now();
       let status = null;
       const info = readJSON(path.join(ctx.index, 'serve.json'));
@@ -211,7 +313,6 @@ async function supervise(root) {
       }
       const ready = status && (!resumedIndex || status.last_reconcile_at) && status.indexing === false && status.reconcile_running === false && status.reconcile_pending === false && status.reconcile_overdue === false && !status.last_reconcile_error && (status.watch_mode_active === 'native' || (status.watch_mode_active === 'poll' && status.last_reconcile_at));
       socket.end(`${JSON.stringify({ root: ctx.root, version: ctx.version, index: ctx.index, pid: process.pid, id, phase: failure ? 'error' : ready ? 'ready' : phase === 'running' ? 'pending' : phase, error: failure, status })}\n`);
-      if (request.action === 'stop') shutdown();
     });
   });
   async function shutdown() {
@@ -219,13 +320,17 @@ async function supervise(root) {
     closing = true;
     clearInterval(timer);
     for (const transient of activeChildren) { if (transient.exitCode === null) transient.kill(); }
-    server.close();
+    const serverClosed = new Promise(resolve => server.close(resolve));
     // Kill only through live child handles created by this supervisor, never through persisted PIDs.
-    if (child && child.exitCode === null) {
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
       child.kill();
-      await Promise.race([new Promise(resolve => child.once('exit', resolve)), sleep(3000)]);
-      if (child.exitCode === null) child.kill('SIGKILL');
+      const escalate = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 3000);
+      await childClosed;
+      clearTimeout(escalate);
     }
+    await serverClosed;
     const state = readJSON(path.join(ctx.dir, 'manager.json'));
     if (state?.id === id) fs.unlinkSync(path.join(ctx.dir, 'manager.json'));
     unlock();
@@ -254,6 +359,7 @@ async function supervise(root) {
       if (value) { if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > max) throw new Error(`${variable} must be 1..${max}`); budget.push(flag, value); }
     }
     child = spawn(binary, ['--index-path', ctx.index, '--max-filesize', '64M', 'serve', ctx.root, ...budget], { ...hidden, cwd: ctx.root, stdio: ['ignore', log, log] });
+    childClosed = new Promise(resolve => child.once('close', resolve));
     fs.closeSync(log);
     phase = 'running';
     child.once('error', e => { failure = e.message; });
@@ -336,17 +442,20 @@ function run(binary, args, cwd) {
 }
 async function search(query, ctx, options = {}) {
   if (options.checkUpdates !== false) maybeCheckUpdates();
-  const state = ctx.git ? await managed(ctx, 'touch') : null;
-  if (ctx.git && !state) start(ctx);
+  const state = ctx.canServe ? await managed(ctx, 'touch') : null;
+  if (!state) start(ctx);
   ctx = updates.serviceBinding(ctx, state, selectedRelease());
   const queryRelease = updates.releaseForVersion(home(), ctx.version);
   const binary = executable(queryRelease);
   const haveBinary = installedHealthy(binary, queryRelease);
   const outside = query.paths.some(p => { const rel = path.relative(ctx.root, p); return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel); });
-  const scan = query.fresh || outside || !ctx.git || state?.phase !== 'ready';
+  const scan = query.fresh || outside || state?.phase !== 'ready';
   const engine = haveBinary ? binary : 'rg';
   if (!haveBinary) process.stderr.write('[tgrep] runtime pending/unavailable; falling back to rg (ignore/encoding semantics can differ).\n');
-  else if (scan && !query.fresh) process.stderr.write(`[tgrep] ${state?.phase || 'service unavailable'}; scanning disk.\n`);
+  else if (scan && !query.fresh) {
+    const phase = state?.phase || (ctx.git && !ctx.canServe ? 'Windows linked worktree' : 'service unavailable');
+    process.stderr.write(`[tgrep] ${phase}; scanning disk.\n`);
+  }
   let result = await run(engine, searchArgs(query, ctx, scan, !haveBinary), ctx.root);
   const after = haveBinary && !scan ? await managed(ctx) : null;
   if (haveBinary && !scan && result.code !== 2 && (after?.id !== state?.id || after?.phase !== 'ready' || result.code === 1 || (result.code === 0 && result.stdout.length === 0))) {
@@ -367,6 +476,7 @@ async function main(argv = process.argv.slice(2)) {
     return result.outcome === 'error' ? 2 : 0;
   }
   if (argv[0] === '_supervise') return supervise(argv[1]);
+  if (argv[0] === '_install') { await ensureBinary(); return 0; }
   if (argv.length === 1 && argv[0] === '--help') { console.log('tgrep.cjs search [--root DIR] [--fresh] [-F] [-n] -- PATTERN [PATH...]\ntgrep.cjs ensure|status|doctor|stop [--root DIR]\ntgrep.cjs check-updates\nExit: 0 match/success; 1 no match; 2 error. Search outside Git scans parsed paths from cwd without a service/index; other commands still require Git or --root. Use separate flags; root controls service, paths retain cwd meaning.'); return 0; }
   const query = parse([...argv]);
   if (query.command === 'ensure') maybeCheckUpdates();
@@ -381,18 +491,18 @@ async function main(argv = process.argv.slice(2)) {
   if (query.command === 'search') return search(query, ctx, { checkUpdates: !implicitScan });
   if (query.command === 'ensure') {
     const binary = await ensureBinary();
-    if (ctx.git && !await managed(ctx, 'touch')) start(ctx);
-    console.log(JSON.stringify({ binary, root: ctx.root, state: ctx.git ? 'starting' : 'scan-only' })); return 0;
+    if (ctx.canServe && !await managed(ctx, 'touch')) start(ctx);
+    console.log(JSON.stringify({ binary, root: ctx.root, state: ctx.canServe ? 'starting' : 'scan-only' })); return 0;
   }
   if (query.command === 'stop') {
-    const state = await managed(ctx, 'stop');
-    console.log(JSON.stringify({ stopped: Boolean(state), root: ctx.root })); return 0;
+    const stopped = await stop(ctx);
+    console.log(JSON.stringify({ stopped, root: ctx.root })); return 0;
   }
   if (['status', 'doctor'].includes(query.command)) {
     const state = await managed(ctx);
     const binding = updates.serviceBinding(ctx, state, selectedRelease());
     const descriptor = updates.releaseForVersion(home(), binding.version);
-    console.log(JSON.stringify({ root: ctx.root, index: binding.index, activeVersion: selectedRelease().version, serviceVersion: state ? binding.version : null, updates: updates.status(home()), binary: executable(descriptor), installed: installedHealthy(executable(descriptor), descriptor), state: state || { phase: ctx.git ? 'stopped' : 'scan-only' }, lastError: readJSON(path.join(ctx.dir, 'last-error.json')) }, null, 2)); return 0;
+    console.log(JSON.stringify({ root: ctx.root, index: binding.index, activeVersion: selectedRelease().version, serviceVersion: state ? binding.version : null, updates: updates.status(home()), binary: executable(descriptor), installed: installedHealthy(executable(descriptor), descriptor), state: state || { phase: ctx.canServe ? 'stopped' : 'scan-only' }, lastError: readJSON(path.join(ctx.dir, 'last-error.json')) }, null, 2)); return 0;
   }
   throw new Error(`unknown command: ${query.command}`);
 }

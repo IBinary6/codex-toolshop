@@ -86,7 +86,10 @@ function maybeCheck(api) {
     const previous = read(requestFile);
     if (!due(status(home)) || (previous && Date.now() - previous.at < 5 * 60 * 1000)) return;
     api.atomicJSON(requestFile, { at: Date.now() });
-    const child = spawn(process.execPath, [path.join(__dirname, 'tgrep.cjs'), '_check-updates'], { detached: true, stdio: 'ignore', windowsHide: true, shell: false, env: process.env });
+    const child = spawn(process.execPath, [path.join(__dirname, 'tgrep.cjs'), '_check-updates'], {
+      detached: true, stdio: 'ignore', windowsHide: true, shell: false, cwd: os.tmpdir(),
+      env: { ...process.env, TGREP_SEARCH_HOME: home }
+    });
     child.on('error', error => api.atomicJSON(path.join(home, 'update-status.json'), { lastChecked: Date.now(), outcome: 'error', error: error.message }));
     child.unref();
   } finally { unlock(); }
