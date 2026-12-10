@@ -10,7 +10,8 @@ const META_KEY = 'x-codex-turn-metadata';
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const HELPER_START_MS = 20_000;
 const HELPER_EXIT_DRAIN_MS = 100;
-const HELPER_STAGE = /^SUPERPWSH_OWNER_STAGE (ps-entry|managed-loaded|job-assigned|ready-sent)$/;
+const HELPER_STAGE = /^SUPERPWSH_OWNER_STAGE (helper-entry|job-assigned|ready-sent)$/;
+const BUNDLED_HELPER = path.join(__dirname, '..', 'libexec', 'JobOwner.exe');
 const LIFECYCLE_POLL_MS = 200;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const validId = (value) => typeof value === 'string' && ID.test(value);
@@ -120,7 +121,37 @@ function assertCurrentOwner(home, owner) {
   return opened && at >= opened.at ? { ...owner, cwd: opened.cwd } : owner;
 }
 
-function readClaim(child, signal) {
+function imageMatches(file, image) {
+  try { return fs.lstatSync(file).isFile() && fs.readFileSync(file).equals(image); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
+}
+
+function prepareHelper(home) {
+  let image;
+  try { image = fs.readFileSync(BUNDLED_HELPER); }
+  catch (error) {
+    throw ownershipError('SUPERPWSH_MISSING_HELPER', `Could not read the bundled SuperPwsh Windows owner (${error.code}).`);
+  }
+  const sha256 = hash(image);
+  const directory = path.join(home, 'helper', sha256);
+  const executable = path.join(directory, 'JobOwner.exe');
+  if (!imageMatches(executable, image)) {
+    fs.mkdirSync(directory, { recursive: true });
+    const staging = path.join(directory, randomUUID() + '.tmp');
+    try {
+      fs.writeFileSync(staging, image, { flag: 'wx' });
+      try { fs.renameSync(staging, executable); }
+      catch (error) {
+        // Another frontend may publish and open the same image first.
+        if (!imageMatches(executable, image)) throw error;
+      }
+      if (!imageMatches(executable, image)) throw new Error('The staged SuperPwsh Windows owner does not match the bundled image.');
+    } finally { fs.rmSync(staging, { force: true }); }
+  }
+  return { executable, sha256 };
+}
+
+function readClaim(child, signal, sha256) {
   return new Promise((resolve, reject) => {
     let line = '';
     let stage = 'spawn-pending';
@@ -130,7 +161,7 @@ function readClaim(child, signal) {
     let settled = false;
     let exitTimer;
     const problem = (message) => new Error(
-      `${message} (stage=${stage}, exitCode=${child.exitCode}, signalCode=${child.signalCode}).` +
+      `${message} (stage=${stage}, exitCode=${child.exitCode}, signalCode=${child.signalCode}, helperSha256=${sha256}).` +
       (diagnostic.trim() ? ` ${diagnostic.trim()}` : '')
     );
     const timer = setTimeout(() => finish(problem('The SuperPwsh Windows owner did not start in time')), HELPER_START_MS);
@@ -206,14 +237,10 @@ async function claimBackend(home, owner, signal, options = {}) {
       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(testNamespace))) {
     throw new Error('Invalid SuperPwsh test namespace.');
   }
-  fs.mkdirSync(home, { recursive: true });
-  const powerShell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const child = spawn(powerShell, [
-    '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', path.join(__dirname, 'job-owner.ps1'), '-ParentId', String(process.pid),
-    '-ChatHash', owner ? hash(owner.sessionId) : 'none',
-    ...(testNamespace ? ['-TestNamespace', testNamespace] : []),
-  ], { cwd: home, windowsHide: true, stdio: 'pipe' });
+  const { executable, sha256 } = prepareHelper(home);
+  const args = [String(process.pid), owner ? hash(owner.sessionId) : 'none'];
+  if (testNamespace) args.push(testNamespace);
+  const child = spawn(executable, args, { cwd: home, windowsHide: true, stdio: 'pipe' });
   child.on('error', () => {});
   child.stdin.on('error', () => {});
   const closed = new Promise((resolve) => child.once('close', resolve));
@@ -241,7 +268,7 @@ async function claimBackend(home, owner, signal, options = {}) {
   };
   child.once('exit', () => clearInterval(poll));
   try {
-    const result = await readClaim(child, signal);
+    const result = await readClaim(child, signal, sha256);
     signal?.throwIfAborted();
     if (result === 'CHAT_BUSY') throw ownershipError('SUPERPWSH_CHAT_BUSY', 'This chat already owns a SuperPwsh backend.');
     if (result === 'CAPACITY') throw ownershipError('SUPERPWSH_CAPACITY', 'All four SuperPwsh backend slots for this Windows user are in use.');

@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -21,7 +22,34 @@ public static class SuperPwshJobOwner
     private const uint ProcessFlags = 0x08080400; // CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
     private const int HandleListAttribute = 0x00020002;
 
-    public static int Run(uint parentId, string chatHash, string testNamespace)
+    public static int Main(string[] args)
+    {
+        Console.Error.WriteLine("SUPERPWSH_OWNER_STAGE helper-entry");
+        uint parentId;
+        if (args.Length < 2 || args.Length > 3 ||
+            !UInt32.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out parentId) || parentId == 0 ||
+            !Regex.IsMatch(args[1], @"\A(?:none|[a-f0-9]{64})\z") ||
+            (args.Length == 3 && !Regex.IsMatch(args[2], @"\A[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\z")))
+        {
+            Console.Error.WriteLine("Invalid SuperPwsh Windows owner arguments.");
+            return 2;
+        }
+
+        try { return Run(parentId, args[1], args.Length == 3 ? args[2] : null); }
+        catch (Win32Exception error)
+        {
+            Console.Error.WriteLine("{0} failed (Windows error {1}).", error.Message, error.NativeErrorCode);
+            return 1;
+        }
+        catch (Exception error)
+        {
+            // The launch frame may contain environment values. Report only the exception type.
+            Console.Error.WriteLine("SuperPwsh Windows owner failed ({0}).", error.GetType().Name);
+            return 1;
+        }
+    }
+
+    private static int Run(uint parentId, string chatHash, string testNamespace)
     {
         IntPtr parent = Check(OpenProcess(ProcessWaitAccess, false, parentId), "OpenProcess");
         if (CreationTime(parent) > CreationTime(GetCurrentProcess()) || WaitForSingleObject(parent, 0) != WaitTimeout)

@@ -203,16 +203,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-python@v5
+        if: matrix.os == 'windows-latest'
+        with:
+          python-version: "3.12"
+      - name: Rebuild and verify the bundled Windows process owner
+        if: matrix.os == 'windows-latest'
+        run: python scripts/build-superpwsh-owner.py --check
       - name: Verify discovery, updates and process ownership
         working-directory: plugins/superpwsh-codex
         run: npm test
       - name: Verify official Fastsh through the plugin stdio entry
         working-directory: plugins/superpwsh-codex
         run: npm run test:windows
-      - uses: actions/setup-python@v5
-        if: matrix.os == 'windows-latest'
-        with:
-          python-version: "3.12"
       - name: Verify 20 chats with the native Codex app-server
         if: matrix.os == 'windows-latest'
         shell: pwsh

@@ -2,7 +2,7 @@
 
 On Windows x64 or ARM64, open **Plugins → Add marketplace** in Codex Desktop and enter the [Codex Toolshop repository URL](https://github.com/IBinary6/codex-toolshop). If Toolshop is already installed, click **Upgrade** on its marketplace entry. Install **SuperPwsh** and open a new chat. The CLI equivalent for a registered marketplace is `codex plugin add superpwsh-codex@codex-toolshop`.
 
-The plugin uses Node.js 22 or newer and the Windows PowerShell and .NET Framework components supplied with Windows. If Codex requests hook trust, review the plugin's seven lifecycle hooks in `/hooks`. Trust enables immediate cleanup at turn end. Idle retirement and host-disconnect cleanup also work in chats with untrusted hooks.
+The plugin uses Node.js 22 or newer and .NET Framework 4.8 on Windows. It ships a small process supervisor built from the included C# source. CI rebuilds and compares that executable. If Codex requests hook trust, review the plugin's seven lifecycle hooks in `/hooks`. Trust enables immediate cleanup at turn end. Idle retirement and host-disconnect cleanup also work in chats with untrusted hooks.
 
 The first tool call downloads and verifies the official [Fastsh Windows release](https://github.com/QwinkleTee/fastsh/releases). Discovery works locally. Every 24 hours, actual use triggers a check for a stable upstream release. SuperPwsh verifies the executable and exercises the published MCP contract before selecting it. Running commands finish on their selected version. To update the Toolshop integration itself, use the marketplace's **Upgrade** button.
 

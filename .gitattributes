@@ -8,3 +8,4 @@
 *.jpeg binary
 *.gif binary
 *.ico binary
+plugins/superpwsh-codex/libexec/JobOwner.exe binary

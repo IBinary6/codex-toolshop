@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
 const ownership = require('../scripts/ownership.cjs');
@@ -35,7 +35,17 @@ function cleanup(t, action) {
 
 function temporary(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'superpwsh-test-'));
-  cleanup(t, () => fs.rmSync(home, { recursive: true, force: true }));
+  cleanup(t, async () => {
+    const deadline = Date.now() + 3000;
+    for (;;) {
+      try { await fs.promises.rm(home, { recursive: true, force: true }); return; }
+      catch (error) {
+        if (!['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(error.code) || Date.now() >= deadline) throw error;
+      }
+      // Windows may briefly hold the image or directory after signaling process exit.
+      await delay(50);
+    }
+  });
   return home;
 }
 
@@ -142,12 +152,42 @@ test('relays stdio and preserves CRT arguments, environment, working directory a
   assert.equal(stderr.trim(), 'backend stderr');
 });
 
+test('runs a verified copy of the bundled owner from a stable directory', windows, async (t) => {
+  const home = temporary(t);
+  const pids = [];
+  cleanup(t, () => gone(...pids));
+  const bundled = path.resolve(__dirname, '..', 'libexec', 'JobOwner.exe');
+  const image = fs.readFileSync(bundled);
+  const sha256 = createHash('sha256').update(image).digest('hex');
+  const directory = path.join(home, 'helper', sha256);
+  const executable = path.join(directory, 'JobOwner.exe');
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(executable, 'damaged copy');
+
+  const child = start(await claim(t, home), idle);
+  pids.push(child.pid);
+  assert.equal(child.spawnfile, executable);
+  assert.deepEqual(fs.readFileSync(executable), image);
+  assert.deepEqual(fs.readdirSync(directory), ['JobOwner.exe']);
+  // A second lease can reuse the staged executable while the first one holds it open.
+  const second = start(await claim(t, home), idle);
+  pids.push(second.pid);
+  assert.equal(second.spawnfile, child.spawnfile);
+
+  const invalid = spawnSync(executable, ['0', 'none'], { encoding: 'utf8', windowsHide: true, timeout: 3000 });
+  assert.ifError(invalid.error);
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout, '');
+  assert.match(invalid.stderr, /Invalid SuperPwsh Windows owner arguments/);
+});
+
 test('four slots are shared across chats and homes and a chat cannot claim twice', windows, async (t) => {
   const home = temporary(t);
   const differentHome = temporary(t);
   const owners = Array.from({ length: 4 }, () => ({ sessionId: randomUUID(), turnId: randomUUID() }));
   const leases = [];
   const trees = [];
+  cleanup(t, () => gone(...trees.flatMap(({ backend, descendant }) => [backend, descendant])));
   for (const owner of owners) {
     const lease = await claim(t, home, owner);
     leases.push(lease);
