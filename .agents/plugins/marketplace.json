@@ -202,7 +202,7 @@
     },
     {
       "name": "superpwsh-codex",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "Supervised native Fastsh MCP tools for Windows, with runtime installation and daily updates on use.",
       "source": {
         "source": "local",

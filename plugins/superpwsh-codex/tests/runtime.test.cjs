@@ -72,8 +72,12 @@ for (const [arch, name] of [['x64', x64], ['arm64', arm64]]) {
     const chosen = await manager.ensureRuntime(home);
     assert.equal(validated, true);
     assert.equal(path.isAbsolute(chosen), true);
-    assert.equal(path.dirname(chosen), path.join(home, 'fastsh-runtime', arch));
+    assert.equal(path.dirname(chosen), await files.realpath(path.join(home, 'fastsh-runtime', arch)));
     assert.equal(await manager.ensureRuntime(home), chosen);
+    const aliasRoot = await workspace(t);
+    const alias = path.join(aliasRoot, 'runtime-home');
+    await files.symlink(home, alias, 'junction');
+    assert.equal(await manager.ensureRuntime(alias), chosen);
     assert.deepEqual(calls, [latestUrl, release.url('SHA256SUMS.txt'), release.url(name)]);
     assert.deepEqual(await files.readdir(path.dirname(chosen)), [path.basename(chosen), 'state.json']);
   });

@@ -1,6 +1,7 @@
 'use strict';
 
 const readline = require('node:readline');
+const { version } = require('../.codex-plugin/plugin.json');
 
 // One upstream stdio connection. Keep a cancelled request occupied until Fastsh
 // confirms completion, or discard the entire owned tree if it stops responding.
@@ -65,7 +66,7 @@ class FastshPeer {
   async initialize() {
     const reply = await this.request('initialize', {
       protocolVersion: '2025-11-25', capabilities: {},
-      clientInfo: { name: 'superpwsh-codex', version: '0.1.0' }
+      clientInfo: { name: 'superpwsh-codex', version }
     }, undefined, 15_000);
     if (!reply?.capabilities?.tools) throw new Error('Fastsh did not negotiate MCP tools');
     this.send({ method: 'notifications/initialized' });

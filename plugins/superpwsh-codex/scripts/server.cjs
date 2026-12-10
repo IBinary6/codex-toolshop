@@ -3,6 +3,7 @@
 const readline = require('node:readline');
 const fs = require('node:fs');
 const catalog = require('./catalog.json');
+const { version } = require('../.codex-plugin/plugin.json');
 const { Service } = require('./service.cjs');
 
 const instructions = [
@@ -49,7 +50,7 @@ async function serve(api, input = process.stdin, output = process.stdout) {
       const supported = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
       return send({ id, result: {
         protocolVersion: supported.includes(params?.protocolVersion) ? params.protocolVersion : supported[0],
-        serverInfo: { name: 'SuperPwsh', version: '0.1.0' }, capabilities: { tools: {} }, instructions
+        serverInfo: { name: 'SuperPwsh', version }, capabilities: { tools: {} }, instructions
       } });
     }
     if (method === 'ping') return send({ id, result: {} });

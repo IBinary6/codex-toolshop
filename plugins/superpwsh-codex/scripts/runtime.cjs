@@ -368,9 +368,9 @@ function createRuntimeManager({
 
   async function selected(directory, state) {
     const active = await usable(directory, state.active);
-    if (active) return { executable: active, record: state.active };
+    if (active) return { executable: await files.realpath(active), record: state.active };
     const previous = await usable(directory, state.previous);
-    return previous ? { executable: previous, record: state.previous } : null;
+    return previous ? { executable: await files.realpath(previous), record: state.previous } : null;
   }
 
   async function install(directory, home, candidate, deadline, signal) {
