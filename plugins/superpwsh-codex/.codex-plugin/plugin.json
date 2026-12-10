@@ -1,6 +1,6 @@
 {
   "name": "superpwsh-codex",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "On-demand official Fastsh tools for Windows with supervised sessions and verified runtime updates.",
   "author": { "name": "IBinary6" },
   "mcpServers": "./.mcp.json",

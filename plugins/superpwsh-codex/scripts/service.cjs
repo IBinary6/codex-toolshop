@@ -198,7 +198,7 @@ class Service {
       this.backends.set(owner.sessionId, backend);
     }
     // A long-lived busy chat can cross the next release-check boundary.
-    if (backend.peer && !existingOnly) void this.api.ensureRuntime(this.home).catch(this.log);
+    if (backend.peer && !(interactive && args.action === 'list')) void this.api.checkForUpdate(this.home).catch(this.log);
     return backend.call(name, args, signal);
   }
 

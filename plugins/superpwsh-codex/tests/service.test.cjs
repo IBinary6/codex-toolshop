@@ -21,6 +21,7 @@ function setup(t, idle = 5000) {
       return value;
     },
     async ensureRuntime() { state.installs++; await sleep(5); return process.execPath; },
+    async checkForUpdate() {},
     async claimBackend() { state.claims++; return { async release() { state.releases++; } }; },
     ownedSpawn(exe, args, options) {
       assert.deepEqual(args.slice(0, 2), ['mcp', '--root']);

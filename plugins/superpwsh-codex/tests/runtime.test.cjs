@@ -2,7 +2,6 @@
 
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { createHash } = require('node:crypto');
 const { EventEmitter, once } = require('node:events');
 const files = require('node:fs/promises');
 const os = require('node:os');
@@ -12,74 +11,50 @@ const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
 const { createRuntimeManager, validateCandidate } = require('../scripts/runtime.cjs');
 const catalog = require('../scripts/catalog.json');
+const { root, latestUrl, x64, arm64, day, sha256, workspace, upstream } = require('./release-fixture.cjs');
 
-const root = 'https://github.com/QwinkleTee/fastsh/releases/download';
-const latestUrl = 'https://api.github.com/repos/QwinkleTee/fastsh/releases/latest';
-const x64 = 'fastsh-windows-x86_64.exe';
-const arm64 = 'fastsh-windows-arm64.exe';
-const day = 24 * 60 * 60 * 1000;
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-async function workspace(t) {
-  const home = await files.mkdtemp(path.join(os.tmpdir(), 'superpwsh-runtime-test-'));
-  t.after(() => files.rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
-  return home;
-}
-
-function upstream(version, name = x64) {
-  const bytes = Buffer.from(`fixture executable for ${name} ${version}`);
-  const manifest = Buffer.from(`${sha256(bytes)}  ${name}\r\n`);
-  const url = (asset) => `${root}/${version}/${asset}`;
-  const record = (asset, data) => ({
-    name: asset, state: 'uploaded', size: data.length,
-    digest: `sha256:${sha256(data)}`, browser_download_url: url(asset),
-  });
-  const metadata = {
-    tag_name: version, draft: false, prerelease: false,
-    assets: [record(name, bytes), record('SHA256SUMS.txt', manifest)],
-  };
-  return {
-    bytes, manifest, metadata, url,
-    responses: new Map([[latestUrl, () => Buffer.from(JSON.stringify(metadata))], [url(name), () => bytes], [url('SHA256SUMS.txt'), () => manifest]]),
-  };
-}
+const archDirectory = (localAppData, arch = 'x86_64') => path.join(localAppData, 'fastsh', 'runtime', arch);
+const runtimePath = (directory, version) => path.join(directory, version, 'fastsh.exe');
+const state = async (directory, file) => JSON.parse(await files.readFile(path.join(directory, file), 'utf8'));
 
 test('rejects a platform without a supported Windows executable', async () => {
   const manager = createRuntimeManager({ platform: 'linux', arch: 'x64' });
   await assert.rejects(manager.ensureRuntime(os.tmpdir()), /requires Windows x64 or ARM64/);
 });
 
-for (const [arch, name] of [['x64', x64], ['arm64', arm64]]) {
+for (const [arch, folder, name] of [['x64', 'x86_64', x64], ['arm64', 'arm64', arm64]]) {
   test(`first use checks the ${arch} official asset before publishing it`, async (t) => {
     const home = await workspace(t);
+    const localAppData = path.join(home, 'local');
+    const directory = archDirectory(localAppData, folder);
     const release = upstream('v1.10.0', name);
     const calls = [];
-    let validated = false;
+    const validations = [];
+    const now = Date.now();
     const manager = createRuntimeManager({
-      platform: 'win32', arch,
+      platform: 'win32', arch, localAppData, now: () => now,
       request: async (url) => {
         calls.push(url);
         return release.responses.get(url)();
       },
-      validate: async (candidate, fixture, userHome) => {
+      validate: async (candidate, fixture, userHome, _deadline, version) => {
         assert.deepEqual(await files.readFile(candidate), release.bytes);
-        assert.equal(path.dirname(fixture), path.dirname(candidate));
         assert.equal(userHome, home);
         assert.equal((await files.readdir(fixture)).length, 0);
-        validated = true;
+        validations.push(version);
       },
     });
     const chosen = await manager.ensureRuntime(home);
-    assert.equal(validated, true);
-    assert.equal(path.isAbsolute(chosen), true);
-    assert.equal(path.dirname(chosen), await files.realpath(path.join(home, 'fastsh-runtime', arch)));
+    assert.equal(chosen, await files.realpath(runtimePath(directory, '1.10.0')));
     assert.equal(await manager.ensureRuntime(home), chosen);
     const aliasRoot = await workspace(t);
     const alias = path.join(aliasRoot, 'runtime-home');
     await files.symlink(home, alias, 'junction');
     assert.equal(await manager.ensureRuntime(alias), chosen);
+    assert.deepEqual(validations, ['v1.10.0']);
     assert.deepEqual(calls, [latestUrl, release.url('SHA256SUMS.txt'), release.url(name)]);
-    assert.deepEqual(await files.readdir(path.dirname(chosen)), [path.basename(chosen), 'state.json']);
+    assert.equal((await state(directory, 'active.json')).version, '1.10.0');
+    assert.equal((await state(directory, 'check.json')).at, now);
   });
 }
 
@@ -89,7 +64,7 @@ test('rejects inexact GitHub URLs and consults only the pinned release on fallba
   release.metadata.assets[0].browser_download_url = 'https://github.com/another/repo/releases/download/v2.0.0/fake.exe';
   const calls = [];
   const manager = createRuntimeManager({
-    platform: 'win32', arch: 'x64',
+    platform: 'win32', arch: 'x64', localAppData: path.join(home, 'local'),
     request: async (url) => {
       calls.push(url);
       return release.responses.has(url) ? release.responses.get(url)() : Buffer.from('invalid pinned payload');
@@ -100,8 +75,156 @@ test('rejects inexact GitHub URLs and consults only the pinned release on fallba
   assert.deepEqual(calls, [latestUrl, `${root}/v1.4.2/${x64}`]);
 });
 
+test('rejects an executable with a mismatched PE machine despite an official digest', async (t) => {
+  const home = await workspace(t);
+  const localAppData = path.join(home, 'local');
+  const wrongMachine = upstream('v1.5.0', x64, 0xaa64);
+  const pinned = upstream('v1.4.2');
+  const validated = [];
+  const manager = createRuntimeManager({
+    platform: 'win32', arch: 'x64', localAppData, baselineAsset: pinned.pin,
+    request: async (url) => (wrongMachine.responses.get(url) || pinned.responses.get(url))(),
+    validate: async (exe, _fixture, _home, _deadline, version) => validated.push([version, await files.readFile(exe)]),
+  });
+  const directory = archDirectory(localAppData);
+  assert.equal(await manager.ensureRuntime(home), await files.realpath(runtimePath(directory, '1.4.2')));
+  assert.deepEqual(validated, [['v1.4.2', pinned.bytes]]);
+  assert.equal((await state(directory, 'active.json')).version, '1.4.2');
+});
+
+test('a foreign release manifest cannot authenticate a modified shared executable', async (t) => {
+  const home = await workspace(t);
+  const localAppData = path.join(home, 'local');
+  const directory = archDirectory(localAppData);
+  const official = upstream('v1.6.0');
+  const pinned = upstream('v1.4.2');
+  const altered = Buffer.from(official.bytes);
+  altered[0x150] = 1;
+  const foreignPath = runtimePath(directory, '1.6.0');
+  const pinnedPath = runtimePath(directory, '1.4.2');
+  await files.mkdir(path.dirname(foreignPath), { recursive: true });
+  await files.mkdir(path.dirname(pinnedPath), { recursive: true });
+  await files.writeFile(foreignPath, altered);
+  await files.writeFile(path.join(path.dirname(foreignPath), 'SHA256SUMS.txt'), `${sha256(altered)}  ${x64}\n`);
+  await files.writeFile(pinnedPath, pinned.bytes);
+  await files.writeFile(path.join(directory, 'active.json'), JSON.stringify({ version: '1.6.0' }));
+  await files.writeFile(path.join(directory, 'check.json'), JSON.stringify({ at: Date.now() }));
+  const requests = [];
+  const validated = [];
+  const manager = createRuntimeManager({
+    platform: 'win32', arch: 'x64', localAppData, baselineAsset: pinned.pin,
+    request: async (url) => {
+      requests.push(url);
+      return official.responses.get(url)();
+    },
+    validate: async (exe) => validated.push(await files.readFile(exe)),
+  });
+  assert.equal(await manager.ensureRuntime(home), await files.realpath(pinnedPath));
+  assert.deepEqual(requests, [official.url('SHA256SUMS.txt')]);
+  assert.deepEqual(validated, [pinned.bytes]);
+});
+
+test('an existing client keeps using its known version while a newer shared executable is verified', { timeout: 12000 }, async (t) => {
+  const home = await workspace(t);
+  const localAppData = path.join(home, 'local');
+  const directory = archDirectory(localAppData);
+  const release = upstream('v1.6.0');
+  const pinned = upstream('v1.4.2');
+  const known = runtimePath(directory, '1.4.2');
+  const newer = runtimePath(directory, '1.6.0');
+  await files.mkdir(path.dirname(known), { recursive: true });
+  await files.writeFile(known, pinned.bytes);
+  await files.writeFile(path.join(directory, 'check.json'), JSON.stringify({ at: Date.now() }));
+  const requests = [];
+  const validated = [];
+  const manifestUrl = release.url('SHA256SUMS.txt');
+  let notifyRequested;
+  let allowResponse;
+  let pending;
+  const requested = new Promise((resolve) => { notifyRequested = resolve; });
+  const heldResponse = new Promise((resolve) => { allowResponse = resolve; });
+  const manager = createRuntimeManager({
+    platform: 'win32', arch: 'x64', localAppData, baselineAsset: pinned.pin,
+    request: async (url) => {
+      requests.push(url);
+      assert.equal(url, manifestUrl);
+      notifyRequested();
+      await heldResponse;
+      return release.responses.get(url)();
+    },
+    validate: async (_exe, _fixture, _home, _deadline, version) => validated.push(version),
+    schedule: (clientHome) => {
+      pending = manager.refresh(clientHome, true);
+      pending.catch(() => {});
+    },
+  });
+  const knownPath = await files.realpath(known);
+  assert.equal(await manager.ensureRuntime(home), knownPath);
+  assert.deepEqual(requests, []);
+  await files.mkdir(path.dirname(newer));
+  await files.writeFile(newer, release.bytes);
+  await files.writeFile(path.join(directory, 'active.json'), JSON.stringify({ version: '1.6.0' }));
+  const timer = new AbortController();
+  const warm = manager.ensureRuntime(home);
+  try {
+    const [executable] = await Promise.race([
+      Promise.all([warm, requested]),
+      delay(4000, undefined, { signal: timer.signal }).then(() => assert.fail('Warm use waited for the held release manifest')),
+    ]);
+    assert.equal(executable, knownPath);
+    assert.deepEqual(validated, ['v1.4.2']);
+  } finally {
+    timer.abort();
+    allowResponse();
+    await warm;
+    await pending;
+  }
+  assert.equal(await manager.ensureRuntime(home), await files.realpath(newer));
+  assert.deepEqual(requests, [manifestUrl]);
+  assert.deepEqual(validated, ['v1.4.2', 'v1.6.0']);
+});
+
+test('offline legacy migration selects the pinned previous version when active cannot be verified', async (t) => {
+  const home = await workspace(t);
+  const localAppData = path.join(home, 'local');
+  const directory = archDirectory(localAppData);
+  const legacy = path.join(home, 'fastsh-runtime', 'x64');
+  const active = upstream('v1.5.0');
+  const previous = upstream('v1.4.2');
+  const now = Date.now();
+  const record = ({ metadata, pin }) => ({ version: metadata.tag_name, sha256: pin.sha256, size: pin.size });
+  await files.mkdir(legacy, { recursive: true });
+  for (const release of [active, previous]) {
+    const { version, sha256 } = record(release);
+    await files.writeFile(path.join(legacy, `fastsh-${version}-${sha256}.exe`), release.bytes);
+  }
+  await files.writeFile(path.join(legacy, 'state.json'), JSON.stringify({
+    active: record(active), previous: record(previous), checkedAt: now,
+  }));
+  const requests = [];
+  const validated = [];
+  const manager = createRuntimeManager({
+    platform: 'win32', arch: 'x64', localAppData, baselineAsset: previous.pin, now: () => now,
+    request: async (url) => {
+      requests.push(url);
+      throw new Error('mock release unavailable');
+    },
+    validate: async (exe, _fixture, _home, _deadline, version) => validated.push([version, await files.readFile(exe)]),
+    schedule: () => assert.fail('migration with a fresh check must not schedule another request'),
+  });
+  const selected = await manager.ensureRuntime(home);
+  assert.equal(selected, await files.realpath(runtimePath(directory, '1.4.2')));
+  assert.deepEqual(await files.readFile(selected), previous.bytes);
+  assert.deepEqual(requests, [active.url('SHA256SUMS.txt')]);
+  assert.deepEqual(validated, [['v1.4.2', previous.bytes]]);
+  assert.equal((await state(directory, 'active.json')).version, '1.4.2');
+  assert.equal((await state(directory, 'check.json')).at, now);
+});
+
 test('keeps a usable executable available during checks and after a failed update', async (t) => {
   const home = await workspace(t);
+  const localAppData = path.join(home, 'local');
+  const directory = archDirectory(localAppData);
   const one = upstream('v1.5.0');
   const two = upstream('v1.6.0');
   let release = one;
@@ -111,7 +234,7 @@ test('keeps a usable executable available during checks and after a failed updat
   let backgroundStarted;
   let unblock;
   const manager = createRuntimeManager({
-    platform: 'win32', arch: 'x64',
+    platform: 'win32', arch: 'x64', localAppData,
     now: () => now,
     request: async (url) => {
       if (url === latestUrl && backgroundStarted) {
@@ -126,15 +249,15 @@ test('keeps a usable executable available during checks and after a failed updat
     },
     schedule: () => { scheduleCount += 1; },
   });
+  const otherHome = path.join(home, 'other-plugin');
+  const other = createRuntimeManager({
+    platform: 'win32', arch: 'x64', localAppData, pluginVersion: '99.0.0', now: () => now,
+    request: () => assert.fail('only the lock holder checks the release'),
+    validate: async () => {},
+    schedule: () => {},
+  });
   const first = await manager.ensureRuntime(home);
-  const directory = path.dirname(first);
-  const interrupted = await files.mkdtemp(path.join(directory, '.candidate-'));
-  const retired = path.join(directory, `fastsh-v1.3.0-${'f'.repeat(64)}.exe`);
-  const unrelated = path.join(directory, 'keep-me.txt');
-  await files.writeFile(retired, 'old version artifact');
-  await files.writeFile(unrelated, 'unrelated file');
-  const old = new Date(Date.now() - 2 * day);
-  await files.utimes(retired, old, old);
+  assert.equal(await other.ensureRuntime(otherHome), first);
   now += day - 1;
   assert.equal(await manager.ensureRuntime(home), first);
   assert.equal(scheduleCount, 0);
@@ -143,28 +266,25 @@ test('keeps a usable executable available during checks and after a failed updat
   const started = new Promise((resolve) => { backgroundStarted = resolve; });
   const background = manager.refresh(home, true);
   await started;
-  assert.equal(await manager.ensureRuntime(home), first);
-  assert.equal(await manager.ensureRuntime(home), first);
-  assert.equal(scheduleCount, 1);
-  unblock();
+  try {
+    assert.equal(await manager.ensureRuntime(home), first);
+    assert.equal(await other.ensureRuntime(otherHome), first);
+  } finally { unblock(); }
   assert.equal(await background, first);
-  await assert.rejects(files.stat(interrupted), { code: 'ENOENT' });
-  await assert.rejects(files.stat(retired), { code: 'ENOENT' });
-  assert.equal(await files.readFile(unrelated, 'utf8'), 'unrelated file');
   backgroundStarted = null;
-  const stateFile = path.join(path.dirname(first), 'state.json');
-  let state = JSON.parse(await files.readFile(stateFile, 'utf8'));
-  assert.equal(state.active.version, 'v1.5.0');
-  assert.equal(state.lastError, 'session smoke test failed');
+  assert.equal((await state(directory, 'active.json')).version, '1.5.0');
+  const check = await state(directory, 'check.json');
+  assert.equal(check.at, now);
+  assert.match(check.lastError, /session smoke test failed/);
   assert.equal(await manager.refresh(home, true), first);
   assert.equal(validationCount, 2);
   now += day;
   const second = await manager.refresh(home, true);
-  assert.notEqual(first, second);
-  state = JSON.parse(await files.readFile(stateFile, 'utf8'));
-  assert.equal(state.active.version, 'v1.6.0');
-  assert.equal(state.previous.version, 'v1.5.0');
-  await files.writeFile(second, Buffer.alloc(two.bytes.length));
+  assert.equal(second, await files.realpath(runtimePath(directory, '1.6.0')));
+  assert.equal((await state(directory, 'active.json')).version, '1.6.0');
+  const corrupted = Buffer.from(two.bytes);
+  corrupted[0x150] = 1;
+  await files.writeFile(second, corrupted);
   assert.equal(await manager.ensureRuntime(home), first);
   assert.deepEqual(await files.readFile(first), one.bytes);
 });
@@ -175,7 +295,7 @@ test('refuses a checksum manifest with conflicting records', async (t) => {
   release.responses.set(release.url('SHA256SUMS.txt'), () => Buffer.concat([release.manifest, release.manifest]));
   let requests = 0;
   const manager = createRuntimeManager({
-    platform: 'win32', arch: 'x64',
+    platform: 'win32', arch: 'x64', localAppData: path.join(home, 'local'),
     request: async (url) => {
       requests += 1;
       if (!release.responses.has(url)) throw new Error('pinned asset unavailable');
@@ -188,48 +308,63 @@ test('refuses a checksum manifest with conflicting records', async (t) => {
   assert.equal(requests, 3);
 });
 
-test('serializes concurrent first users and recovers the install lock after process death', { timeout: 12000 }, async (t) => {
+test('serializes callers against an independent install lock holder and recovers after its death', {
+  skip: process.platform !== 'win32', timeout: 12000,
+}, async (t) => {
   const home = await workspace(t);
-  const script = `
-    const { createRuntimeManager } = require(process.argv[1]);
-    const manager = createRuntimeManager({
-      platform: 'win32', arch: 'x64',
-      request: () => { console.log('locked'); return new Promise(() => {}); }
-    });
-    manager.ensureRuntime(process.argv[2]).catch((error) => {
-      console.error(error);
-      process.exitCode = 1;
-    });
+  const localAppData = path.join(home, 'local');
+  const alias = path.join(home, 'local-alias');
+  const waiterHome = path.join(home, 'waiter');
+  await files.mkdir(archDirectory(localAppData), { recursive: true });
+  await files.symlink(localAppData, alias, 'junction');
+  const script = String.raw`
+    $ErrorActionPreference = 'Stop'
+    $directory = [IO.Path]::GetFullPath($env:SUPERPWSH_LOCK_FIXTURE_PATH).TrimEnd('\').ToLowerInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($directory)))
+    $name = 'fastsh-runtime-' + $digest.Replace('-', '').ToLowerInvariant().Substring(0, 40)
+    $pipe = [IO.Pipes.NamedPipeServerStream]::new($name, 'InOut', 1)
+    try { [Console]::WriteLine('locked'); Start-Sleep -Seconds 300 }
+    finally { $pipe.Dispose(); $sha.Dispose() }
   `;
-  const child = spawn(process.execPath, ['-e', script, require.resolve('../scripts/runtime.cjs'), home], {
-    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    env: { ...process.env, SUPERPWSH_LOCK_FIXTURE_PATH: await files.realpath(archDirectory(localAppData)) },
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
   const exited = once(child, 'exit');
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await exited;
   });
-  const [ping] = await once(child.stdout, 'data');
+  const [ping] = await Promise.race([
+    once(child.stdout, 'data'),
+    exited.then(([code]) => assert.fail(`Independent named pipe holder exited before acquiring the lock (${code}): ${stderr}`)),
+  ]);
   assert.match(ping.toString(), /locked/);
   const release = upstream('v1.9.0');
   let validations = 0;
   const manager = createRuntimeManager({
-    platform: 'win32', arch: 'x64',
+    platform: 'win32', arch: 'x64', localAppData: alias,
     request: async (url) => release.responses.get(url)(),
     validate: async () => { validations += 1; },
   });
   const cancelled = new AbortController();
-  const waiting = assert.rejects(manager.ensureRuntime(home, cancelled.signal), /cancelled while waiting/);
+  const waiting = assert.rejects(manager.ensureRuntime(waiterHome, cancelled.signal), /cancelled while waiting/);
+  await delay(50);
   cancelled.abort(new Error('cancelled while waiting'));
   await waiting;
-  const installs = Promise.all([manager.ensureRuntime(home), manager.ensureRuntime(home)]);
+  const installs = Promise.all([manager.ensureRuntime(home), manager.ensureRuntime(waiterHome)]);
   await delay(200);
   assert.equal(validations, 0);
   child.kill();
   await exited;
   const [one, two] = await installs;
   assert.equal(one, two);
-  assert.equal(validations, 1);
+  assert.equal(one, await files.realpath(runtimePath(archDirectory(localAppData), '1.9.0')));
+  assert.equal(validations, 2);
 });
 
 test('cancelled first-use fetch releases the installer without poisoning the next attempt', async (t) => {
@@ -240,7 +375,7 @@ test('cancelled first-use fetch releases the installer without poisoning the nex
   const fetching = new Promise((resolve) => { started = resolve; });
   let validations = 0;
   const manager = createRuntimeManager({
-    platform: 'win32', arch: 'x64',
+    platform: 'win32', arch: 'x64', localAppData: path.join(home, 'local'),
     request: async (url, _limit, _deadline, signal) => {
       if (!signal) return release.responses.get(url)();
       started();
@@ -377,11 +512,12 @@ test('incompatible and timed out validations release the owning Job Object', asy
 
 test('cancelling a candidate probe releases its Job Object, removes staging and skips promotion', async (t) => {
   const home = await workspace(t);
+  const localAppData = path.join(home, 'local');
   const release = upstream('v1.5.0');
   const fixture = fixtureBackend({ hang: true });
   const stop = new AbortController();
   const manager = createRuntimeManager({
-    platform: 'win32', arch: 'x64',
+    platform: 'win32', arch: 'x64', localAppData,
     request: async (url) => release.responses.get(url)(),
     validate: (...args) => validateCandidate(...args, fixture.ownership),
   });
@@ -390,5 +526,9 @@ test('cancelling a candidate probe releases its Job Object, removes staging and 
   stop.abort(new Error('chat stopped during validation'));
   await first;
   assert.equal(fixture.releaseCount(), 1);
-  assert.deepEqual(await files.readdir(path.join(home, 'fastsh-runtime', 'x64')), []);
+  const directory = archDirectory(localAppData);
+  await assert.rejects(files.stat(path.join(directory, 'active.json')), { code: 'ENOENT' });
+  assert.equal((await files.readdir(home)).some((name) => name.startsWith('.fastsh-probe-')), false);
+  const entries = await files.readdir(directory, { recursive: true });
+  assert.equal(entries.some((name) => /^\.superpwsh-.*\.tmp$/.test(path.basename(name))), false);
 });

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import subprocess
 import tempfile
@@ -198,13 +199,18 @@ def trust_fixture_hooks(client, home):
 
 def isolated_environment(root, home):
     excluded = ("CODEX_", "OPENAI_", "CHATGPT_", "SUPERPWSH_", "FASTSH_")
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith(excluded)}
+    replaced = {"LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME", "TEMP", "TMP", "NODE_OPTIONS"}
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() not in replaced and not key.upper().startswith(excluded)}
     env["CODEX_HOME"] = str(home)
-    for key in ("LOCALAPPDATA", "APPDATA", "USERPROFILE"):
+    for key in ("LOCALAPPDATA", "APPDATA", "USERPROFILE", "TEMP"):
         folder = root / key.lower()
         folder.mkdir()
+        folder = folder.resolve(strict=True)
+        assert folder.parent == root, folder
         env[key] = str(folder)
     env["HOME"] = env["USERPROFILE"]
+    env["TMP"] = env["TEMP"]
     return env
 
 
@@ -230,6 +236,7 @@ def check_threads(exe, count, root):
     home.mkdir()
     (cwd / "fixture.txt").write_text(MARKER + "\n", encoding="utf-8")
     env = isolated_environment(root, home)
+    subprocess.run([exe, "--version"], cwd=cwd, env=env, check=True, timeout=10)
     config = home / "config.toml"
     with ThreadingHTTPServer(("127.0.0.1", 0), FixtureModel) as model:
         model.cwd = cwd
@@ -275,12 +282,13 @@ def run_threads(exe, count, cwd, home, env, model):
                                           "capabilities": {"experimentalApi": True}})
             client.send({"method": "initialized"})
             trust_fixture_hooks(client, home)
-            runtime = Path(env["LOCALAPPDATA"]) / "superpwsh-codex" / "fastsh-runtime"
+            fastsh = Path(env["LOCALAPPDATA"]) / "fastsh"
+            runtime = fastsh / "runtime"
             for cycle in range(1, count + 1):
                 model.cycle = cycle
                 thread = client.request("thread/start", {"cwd": str(cwd)})["thread"]["id"]
                 if cycle == 1:
-                    assert not runtime.exists(), "Starting a chat installed Fastsh before using it"
+                    assert not fastsh.exists(), "Starting a chat installed Fastsh before using it"
                 turn = client.request("turn/start", {"threadId": thread, "input": [
                     {"type": "text", "text": "Run the SuperPwsh test fixture once.", "text_elements": []}
                 ]})["turn"]["id"]
@@ -298,7 +306,11 @@ def run_threads(exe, count, cwd, home, env, model):
                 client.frontends.wait_empty()
                 assert not client.request("thread/loaded/list", {})["data"]
                 print(f"Chat {cycle}/{count}: tool completed and frontend released", flush=True)
-            assert runtime.is_dir() and client.approvals == count
+            images = [image for image in runtime.glob("*/*/fastsh.exe") if image.is_file()
+                      and image.parent.parent.name in {"x86_64", "arm64"}
+                      and re.fullmatch(r"\d+\.\d+\.\d+", image.parent.name)]
+            assert images, f"Expected an official versioned Fastsh executable under {runtime}"
+            assert client.approvals == count
             assert len(client.frontends.seen) == count and app.poll() is None
             print(f"Baseline {len(client.frontends.baseline)}, peak {client.frontends.peak}, "
                   f"remaining {len(client.frontends.sample())} with app-server running")
@@ -322,7 +334,7 @@ def main():
     exe = os.environ.get("CODEX_BIN") or shutil.which("codex")
     if not exe:
         parser.error("Set CODEX_BIN to the Codex CLI executable.")
-    subprocess.run([exe, "--version"], check=True, timeout=10)
+    exe = str(Path(exe).resolve(strict=True))
     base = Path(tempfile.gettempdir()).resolve()
     prefix = "superpwsh-host-smoke-"
     scratch = Path(tempfile.mkdtemp(prefix=prefix, dir=base)).resolve()
