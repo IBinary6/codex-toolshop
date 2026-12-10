@@ -31,7 +31,7 @@ function alive(pid) {
 function makeDirectory(parent, name) {
   const directory = path.join(parent, name);
   fs.mkdirSync(directory);
-  const resolved = fs.realpathSync(directory);
+  const resolved = fs.realpathSync.native(directory);
   assert.equal(path.dirname(resolved), parent);
   return resolved;
 }
@@ -138,7 +138,7 @@ async function runningFastsh(env, ...clients) {
     assert.equal(children.length, 1, stdout);
     const { ExecutablePath } = children[0];
     assert.ok(ExecutablePath && path.isAbsolute(ExecutablePath), stdout);
-    return fs.realpathSync(ExecutablePath);
+    return fs.realpathSync.native(ExecutablePath);
   });
 }
 
@@ -170,9 +170,9 @@ async function offlineEnvironment(t, env) {
 test('official Fastsh through independent Windows stdio clients', {
   skip: process.platform !== 'win32', timeout: 300_000
 }, async t => {
-  const temporary = fs.realpathSync(os.tmpdir());
+  const temporary = fs.realpathSync.native(os.tmpdir());
   const prefix = 'superpwsh-smoke-';
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, prefix)));
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(temporary, prefix)));
   assert.equal(path.dirname(scratch), temporary);
   assert.ok(path.basename(scratch).startsWith(prefix));
   const clients = [];
@@ -212,7 +212,7 @@ test('official Fastsh through independent Windows stdio clients', {
     assert.equal(inherited, env.LOCALAPPDATA, 'Fastsh command inherited a different LOCALAPPDATA');
     const [firstImage, secondImage] = await runningFastsh(env, first, second);
     const versionDirectory = path.dirname(firstImage);
-    assert.equal(path.dirname(versionDirectory), fs.realpathSync(runtime));
+    assert.equal(path.dirname(versionDirectory), fs.realpathSync.native(runtime));
     assert.match(path.basename(versionDirectory), /^\d+\.\d+\.\d+$/);
     assert.equal(path.basename(firstImage), 'fastsh.exe');
     assert.equal(firstImage, secondImage, 'The two SuperPwsh homes launched different Fastsh images');
@@ -256,7 +256,7 @@ test('official Fastsh through independent Windows stdio clients', {
     await flatClient.initialize();
     flatClient.event('UserPromptSubmit');
     assert.match(ok(await flatClient.call('run', { cmd: 'cat target.txt', cwd: root })), /verified-fixture/);
-    assert.deepEqual(await runningFastsh(flatEnv, flatClient), [fs.realpathSync(flatImage)]);
+    assert.deepEqual(await runningFastsh(flatEnv, flatClient), [fs.realpathSync.native(flatImage)]);
     await flatClient.close();
 
     const legacy = makeDirectory(scratch, 'private');
@@ -282,7 +282,7 @@ test('official Fastsh through independent Windows stdio clients', {
     assert.match(ok(await legacyClient.call('run', { cmd: 'cat target.txt', cwd: root })), /verified-fixture/);
     const runtime = path.join(legacyEnv.LOCALAPPDATA, 'fastsh', 'runtime', ARCH);
     const migrated = path.join(runtime, BASELINE, 'fastsh.exe');
-    assert.deepEqual(await runningFastsh(legacyEnv, legacyClient), [fs.realpathSync(migrated)]);
+    assert.deepEqual(await runningFastsh(legacyEnv, legacyClient), [fs.realpathSync.native(migrated)]);
     assert.equal(JSON.parse(fs.readFileSync(path.join(runtime, 'active.json'), 'utf8')).version, BASELINE);
     assert.equal(JSON.parse(fs.readFileSync(path.join(runtime, 'check.json'), 'utf8')).at, checkedAt);
     assert.equal(stillInUse.exitCode, null);

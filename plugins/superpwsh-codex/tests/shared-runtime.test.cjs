@@ -39,7 +39,7 @@ function sandbox(t, latest) {
   const state = (file) => JSON.parse(fs.readFileSync(path.join(shared, file), 'utf8'));
   return {
     scratch, target, localAppData, control, configure, events, state,
-    pathTo: (version) => fs.realpathSync(path.join(shared, version, 'fastsh.exe')),
+    pathTo: (version) => fs.realpathSync.native(path.join(shared, version, 'fastsh.exe')),
     home: (name) => path.join(scratch, `${name} home`),
     async client(name, incompatible = '') {
       const client = openClient(path.join(scratch, `${name} home`), target, localAppData, controlFile, incompatible);
@@ -155,7 +155,7 @@ test('both clients use the official pinned executable already on disk', options,
   fs.mkdirSync(path.dirname(official), { recursive: true });
   fs.writeFileSync(official, upstream('v1.4.2').bytes);
   const [a, b] = await Promise.all([fixture.client('client A'), fixture.client('client B')]);
-  for (const result of await Promise.all([a.run(), b.run()])) assert.equal(result.executable, fs.realpathSync(official));
+  for (const result of await Promise.all([a.run(), b.run()])) assert.equal(result.executable, fs.realpathSync.native(official));
   assert.equal(fixture.events('request').some(({ url }) => url.endsWith('.exe')), false);
   assert.deepEqual(fs.readdirSync(path.dirname(official)).filter((name) => name.endsWith('.exe')), ['fastsh.exe']);
 });
