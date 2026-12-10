@@ -313,4 +313,4 @@ function ownedSpawn(exe, args, options = {}) {
   return child;
 }
 
-module.exports = { dataHome, ownerFromMeta, assertCurrentOwner, recordLifecycle, claimBackend, ownedSpawn };
+module.exports = { dataHome, ownerFromMeta, assertCurrentOwner, recordLifecycle, claimBackend, ownedSpawn, prepareHelper };

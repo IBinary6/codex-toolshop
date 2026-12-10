@@ -5,7 +5,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -24,6 +26,8 @@ public static class SuperPwshJobOwner
 
     public static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--retire-legacy")
+            return RetireLegacy(args[1], args[2]);
         Console.Error.WriteLine("SUPERPWSH_OWNER_STAGE helper-entry");
         uint parentId;
         if (args.Length < 2 || args.Length > 3 ||
@@ -46,6 +50,27 @@ public static class SuperPwshJobOwner
             // The launch frame may contain environment values. Report only the exception type.
             Console.Error.WriteLine("SuperPwsh Windows owner failed ({0}).", error.GetType().Name);
             return 1;
+        }
+    }
+
+    // Hold the same exclusive file handle from verification to deletion. A
+    // mapped executable cannot be opened for writing, even between commands.
+    private static int RetireLegacy(string file, string sha)
+    {
+        if (!Path.IsPathRooted(file) || !Regex.IsMatch(sha, @"\A[a-f0-9]{64}\z") ||
+            !Regex.IsMatch(Path.GetFileName(file), @"\Afastsh-v\d+\.\d+\.\d+-" + sha + @"\.exe\z")) return 2;
+        const uint readWriteDelete = 0xC0010000; // GENERIC_READ | GENERIC_WRITE | DELETE
+        using (var handle = CreateFile(file, readWriteDelete, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero))
+        {
+            if (handle.IsInvalid) return 1;
+            using (var stream = new FileStream(handle, FileAccess.ReadWrite))
+            using (var hash = SHA256.Create())
+            {
+                string actual = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "");
+                if (!String.Equals(actual, sha, StringComparison.OrdinalIgnoreCase)) return 1;
+                byte delete = 1;
+                return SetFileInformationByHandle(handle, 4, ref delete, 1) ? 0 : 1; // FileDispositionInfo
+            }
         }
     }
 
@@ -262,6 +287,8 @@ public static class SuperPwshJobOwner
     private struct ProcessInfo { public IntPtr Process, Thread; public uint ProcessId, ThreadId; }
 
     [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, ref byte value, uint size);
     [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);

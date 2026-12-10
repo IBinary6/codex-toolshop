@@ -16,24 +16,14 @@ const {
 const RETRY_MS = 60000;
 const run = promisify(execFile);
 
-// Remove just the exact legacy image recorded by this plugin. Check mapped
-// processes first; classic Windows File.Delete also refuses a live image if
-// an older host starts it between inspection and deletion.
+// Only the exact legacy image recorded by this plugin is eligible. The helper
+// hashes and retires the file through one exclusive Windows handle.
 async function retireLegacy(ctx, file, sha) {
   if (process.platform !== 'win32') return;
   const expected = path.join(await fs.realpath(ctx.home), path.relative(ctx.home, file));
   if ((await fs.realpath(file)).toLowerCase() !== expected.toLowerCase() || (await fs.lstat(file)).nlink !== 1) return;
-  const script = [
-    "$ErrorActionPreference = 'Stop'",
-    '$file = $env:SUPERPWSH_RETIRED_IMAGE',
-    '$name = [IO.Path]::GetFileName($file)',
-    "$live = Get-CimInstance Win32_Process -Filter (\"Name = '{0}'\" -f $name)",
-    'foreach ($p in $live) { if (!$p.ExecutablePath -or $p.ExecutablePath -eq $file) { exit 0 } }',
-    'if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $env:SUPERPWSH_RETIRED_SHA) { [IO.File]::Delete($file) }',
-  ].join('\n');
-  await run(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-    { windowsHide: true, timeout: 5000, env: { ...process.env, SUPERPWSH_RETIRED_IMAGE: file, SUPERPWSH_RETIRED_SHA: sha } });
+  const { executable } = require('./ownership.cjs').prepareHelper(ctx.home);
+  await run(executable, ['--retire-legacy', path.toNamespacedPath(expected), sha], { cwd: ctx.home, windowsHide: true, timeout: 5000 });
 }
 
 async function optional(read, missing = null) {
