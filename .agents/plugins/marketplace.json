@@ -201,6 +201,20 @@
       "category": "Productivity"
     },
     {
+      "name": "superpwsh-codex",
+      "version": "0.1.0",
+      "description": "Supervised native Fastsh MCP tools for Windows, with runtime installation and daily updates on use.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/superpwsh-codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Coding"
+    },
+    {
       "name": "tgrep-search-codex",
       "source": {
         "source": "local",

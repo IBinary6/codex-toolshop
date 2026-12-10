@@ -188,6 +188,42 @@ jobs:
             echo "::endgroup::"
           done
 
+  superpwsh-runtime:
+    name: SuperPwsh on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify discovery, updates and process ownership
+        working-directory: plugins/superpwsh-codex
+        run: npm test
+      - name: Verify official Fastsh through the plugin stdio entry
+        working-directory: plugins/superpwsh-codex
+        run: npm run test:windows
+      - uses: actions/setup-python@v5
+        if: matrix.os == 'windows-latest'
+        with:
+          python-version: "3.12"
+      - name: Verify 20 chats with the native Codex app-server
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $installRoot = Join-Path $env:RUNNER_TEMP "superpwsh-host"
+          npm install --prefix $installRoot --no-audit --no-fund @openai/codex@0.173.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CODEX_BIN = Join-Path $installRoot "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
+          if (!(Test-Path -LiteralPath $env:CODEX_BIN -PathType Leaf)) { throw "Pinned Codex native executable missing" }
+          python plugins/superpwsh-codex/tests/host-smoke.py
+
   tgrep-runtime:
     name: tgrep runtime on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

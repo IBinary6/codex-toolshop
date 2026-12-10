@@ -1,0 +1,15 @@
+{
+  "name": "superpwsh-codex",
+  "version": "0.1.0",
+  "description": "On-demand official Fastsh tools for Windows with supervised sessions and verified runtime updates.",
+  "author": { "name": "IBinary6" },
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "SuperPwsh",
+    "shortDescription": "Use Fastsh for Windows command batches and short interactive sessions.",
+    "longDescription": "Discovers run, run_batch and session locally. Downloads the official Fastsh runtime on first use, checks stable releases daily on use, and releases idle backends after 60 seconds.",
+    "developerName": "IBinary6",
+    "category": "Coding",
+    "capabilities": ["Read", "Write"]
+  }
+}

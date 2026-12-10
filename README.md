@@ -18,6 +18,7 @@ Once registered, you can add individual plugins at any time:
 
 ```bash
 codex plugin add dbg-codex@codex-toolshop
+codex plugin add superpwsh-codex@codex-toolshop
 codex plugin add codemap-boost-codex@codex-toolshop
 codex plugin add tgrep-search-codex@codex-toolshop
 codex plugin add cpp-style-enforcer-codex@codex-toolshop
@@ -57,6 +58,7 @@ Plugins that need Python locate it themselves, so a system Python that is too ol
 | [Microsoft Learn](plugins/microsoft-learn-codex/README.md), [Fetch](plugins/fetch-codex/README.md), [Sequential Thinking](plugins/sequential-thinking-codex/README.md) | Independent plugins for official documentation, web content, and stepwise analysis. | No keys required; only Fetch starts a Python backend, on actual use. |
 | [research-tools-codex](plugins/research-tools-codex/README.md) | Optional combined version of the six research tools, and the maintenance source for the independent packages. | Use one combined entry or independently toggled plugins; avoid enabling duplicate providers. |
 | [Dbg](plugins/dbg-codex/README.md) | Use x64dbg, x32dbg, Ghidra, WinDbg and IDA through plugin-managed MCP services started on demand. | Ordinary chats start no debugger service. Services retire after 60 seconds idle or at turn end. `dbg doctor` maintains extensions. |
+| [SuperPwsh](plugins/superpwsh-codex/README.md) | Run official Fastsh command batches and short interactive sessions on Windows. | Discover tools locally, prepare Fastsh on demand, and check stable releases daily on use. |
 | `codemap-boost-codex` | Bundled `code-review-graph` and Serena semantic MCPs for structure, symbols, references, and impact analysis. | Prepare isolated runtimes and maintain graphs automatically; locate structure with the graph and use Serena as needed. Serena Dashboard, browser launch, and GUI logs are disabled by default. |
 | [tgrep-search-codex](plugins/tgrep-search-codex/README.md) | Prepare a pinned tgrep release and manage a text index and background service for each Git worktree. | Task startup prepares the tool. Use the search entry supplied by the hook. Unready or unhealthy indexes fall back to live scans; use `--fresh` after edits or for completeness checks. |
 | `cpp-style-enforcer-codex` | Automate C++ style workflows: clang-format, copyright headers, BOM, cpplint, and pre-commit checks. | Edit normally. Hooks process edited C/C++ files and check staged C++ files before `git commit`. |

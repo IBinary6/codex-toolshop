@@ -1,0 +1,263 @@
+[
+  {
+    "name": "run",
+    "description": "Run a single POSIX/bash command in-process (rg, grep, fd, find, ls, cat, head, tail, wc, sort, uniq, sed, diff, cut, tr, awk, jq, xargs, tee, nl, stat, du, outline, slice, fetch, websearch, mkdir, rm, cp, mv, fold, compact) or isolated Windows external .exe with zero orphan-pipe hangs.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cmd": {
+          "description": "POSIX/bash command string (supports &&, ||, |, redirects, globs, /dev/null, /f/... or F:\\... paths)",
+          "type": "string"
+        },
+        "compact": {
+          "description": "Fold repetitive build/test chatter and duplicate lines (default false)",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cwd": {
+          "description": "Optional working directory (accepts /f/..., F:/..., or F:\\...)",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_output_bytes": {
+          "description": "Max response bytes before head+tail spill to %TEMP% (default 16384; 0 disables)",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "description": "Optional timeout in milliseconds",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "run_batch",
+    "description": "Run N commands in parallel (or DAG `after` order) using shorthand `cmds` + top-level `cwd` or `jobs` objects, enforcing a compact total response budget.",
+    "inputSchema": {
+      "$defs": {
+        "BatchJobArg": {
+          "properties": {
+            "after": {
+              "description": "Wait for these job IDs to succeed (`exit 0`) before starting",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "after_any": {
+              "description": "Wait for these job IDs to finish (any exit status) before starting",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "cmd": {
+              "description": "POSIX/bash command string to execute",
+              "type": "string"
+            },
+            "cwd": {
+              "description": "Optional working directory for this job (defaults to top-level `cwd`)",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Optional job ID for DAG dependencies (`$OUT_<id>` / `$FILE_<id>`)",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeout_ms": {
+              "description": "Optional timeout in milliseconds for this job (defaults to top-level `timeout_ms`)",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cmd"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cmds": {
+          "description": "Shorthand command strings sharing top-level `cwd` (use this or `jobs`)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "compact": {
+          "description": "Fold repetitive build/test chatter and duplicate lines (default false)",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cwd": {
+          "description": "Default working directory for all jobs in this batch",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fail_fast": {
+          "description": "Cancel unstarted jobs on first failure (default false)",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "jobs": {
+          "description": "Detailed job objects supporting per-job `cwd` and DAG `id`/`after` dependencies",
+          "items": {
+            "$ref": "#/$defs/BatchJobArg"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "max_concurrency": {
+          "description": "Maximum concurrent jobs (defaults to CPU count, up to 32)",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_output_bytes": {
+          "description": "Total batch response byte cap (default 8800; 0 disables)",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "description": "Default per-job timeout in milliseconds",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "session",
+    "description": "Manage long-running background processes or REPL sessions (start, read, write, kill, list) with optional `wait_for` regex or `port:<N>` readiness check.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "action": {
+          "description": "Session action: \"start\", \"read\", \"write\", \"kill\", or \"list\"",
+          "enum": [
+            "start",
+            "read",
+            "write",
+            "kill",
+            "list"
+          ],
+          "type": "string"
+        },
+        "cmd": {
+          "description": "Command to launch (required for \"start\")",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "description": "Optional working directory for \"start\"",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Session ID returned by \"start\" (required for read, write, kill)",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "description": "Text to send to stdin (required for \"write\")",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "description": "Max milliseconds to wait for `wait_for` (default 10000, max 30000)",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wait_for": {
+          "description": "Wait until output matches this regex OR `port:<N>` accepts TCP before returning (usable on start, read, write)",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wait_ms": {
+          "description": "Optional wait time in milliseconds for \"read\" / \"write\" when buffer is empty (max 10000)",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  }
+]
