@@ -9,6 +9,8 @@ const { createHash, randomUUID } = require('node:crypto');
 const META_KEY = 'x-codex-turn-metadata';
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const HELPER_START_MS = 20_000;
+const HELPER_EXIT_DRAIN_MS = 100;
+const HELPER_STAGE = /^SUPERPWSH_OWNER_STAGE (ps-entry|managed-loaded|job-assigned|ready-sent)$/;
 const LIFECYCLE_POLL_MS = 200;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const validId = (value) => typeof value === 'string' && ID.test(value);
@@ -121,32 +123,71 @@ function assertCurrentOwner(home, owner) {
 function readClaim(child, signal) {
   return new Promise((resolve, reject) => {
     let line = '';
+    let stage = 'spawn-pending';
+    let stderr = '';
     let diagnostic = '';
-    const timer = setTimeout(() => finish(new Error('The SuperPwsh Windows owner did not start in time.')), HELPER_START_MS);
+    let ready = false;
+    let settled = false;
+    let exitTimer;
+    const problem = (message) => new Error(
+      `${message} (stage=${stage}, exitCode=${child.exitCode}, signalCode=${child.signalCode}).` +
+      (diagnostic.trim() ? ` ${diagnostic.trim()}` : '')
+    );
+    const timer = setTimeout(() => finish(problem('The SuperPwsh Windows owner did not start in time')), HELPER_START_MS);
     const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      clearTimeout(exitTimer);
       child.stdout.off('readable', read);
       child.stderr.off('data', log);
+      child.off('spawn', spawned);
+      child.off('exit', exited);
       child.off('close', closed);
       child.off('error', failed);
       signal?.removeEventListener('abort', abort);
       if (error) reject(error);
       else resolve(result);
     };
-    const log = (chunk) => { if (diagnostic.length < 1024) diagnostic += chunk.toString().slice(0, 1024); };
-    const closed = () => finish(new Error(`Could not claim a SuperPwsh Windows owner.${diagnostic ? ` ${diagnostic.trim()}` : ''}`));
-    const failed = () => finish(new Error('Could not start the SuperPwsh Windows owner.'));
+    const log = (chunk) => {
+      const lines = (stderr + chunk.toString()).split('\n');
+      stderr = lines.pop().slice(-1024);
+      for (const value of lines) {
+        const marker = HELPER_STAGE.exec(value.trim());
+        if (marker) stage = marker[1];
+        else if (diagnostic.length < 1024) diagnostic += (value + '\n').slice(0, 1024 - diagnostic.length);
+      }
+      if (ready && stage === 'ready-sent') finish(null, 'READY');
+    };
+    const spawned = () => { if (stage === 'spawn-pending') stage = 'process-started'; };
+    const exited = () => {
+      read();
+      // The process can exit before the final status has been delivered by the pipe.
+      if (!settled) exitTimer = setTimeout(closed, HELPER_EXIT_DRAIN_MS);
+    };
+    const closed = () => {
+      read();
+      finish(problem('Could not claim a SuperPwsh Windows owner'));
+    };
+    const failed = () => finish(problem('Could not start the SuperPwsh Windows owner'));
     const abort = () => finish(signal.reason);
     const read = () => {
       let byte;
       while ((byte = child.stdout.read(1)) !== null) {
-        if (byte[0] === 10) { finish(null, line.trim()); return; }
+        if (byte[0] === 10) {
+          const result = line.trim();
+          if (result !== 'READY' || stage === 'ready-sent') finish(null, result);
+          else ready = true;
+          return;
+        }
         line += String.fromCharCode(byte[0]);
         if (line.length > 64) { failed(); return; }
       }
     };
     child.stdout.on('readable', read);
     child.stderr.on('data', log);
+    child.once('spawn', spawned);
+    child.once('exit', exited);
     child.once('close', closed);
     child.once('error', failed);
     signal?.addEventListener('abort', abort, { once: true });
@@ -176,16 +217,26 @@ async function claimBackend(home, owner, signal, options = {}) {
   child.on('error', () => {});
   child.stdin.on('error', () => {});
   const closed = new Promise((resolve) => child.once('close', resolve));
-  let releasing = false;
+  const exited = new Promise((resolve) => {
+    child.once('exit', resolve);
+    child.once('error', () => { if (!child.pid) resolve(); });
+  });
+  let releasing;
   let poll;
   const lease = {
     release() {
       if (!releasing) {
-        releasing = true;
         clearInterval(poll);
         child.kill();
+        releasing = exited.then(() => {
+          // Stop waiting for inherited pipe handles once the actual owner is gone.
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+          return closed;
+        });
       }
-      return closed;
+      return releasing;
     },
   };
   child.once('exit', () => clearInterval(poll));

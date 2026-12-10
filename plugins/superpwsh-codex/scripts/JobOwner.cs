@@ -58,7 +58,9 @@ public static class SuperPwshJobOwner
         Check(AssignProcessToJobObject(slotJob, current), "AssignProcessToJobObject(slot)");
         if (chatJob != IntPtr.Zero)
             Check(AssignProcessToJobObject(chatJob, current), "AssignProcessToJobObject(chat)");
+        Console.Error.WriteLine("SUPERPWSH_OWNER_STAGE job-assigned");
         WriteStatus("READY");
+        Console.Error.WriteLine("SUPERPWSH_OWNER_STAGE ready-sent");
 
         // Read the exact control frame from the same raw pipe the backend will inherit.
         // No reader can prefetch bytes from the subsequent MCP stream.

@@ -6,7 +6,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 try {
+    [Console]::Error.WriteLine('SUPERPWSH_OWNER_STAGE ps-entry')
     Add-Type -Path (Join-Path $PSScriptRoot 'JobOwner.cs') -ReferencedAssemblies System.Web.Extensions.dll
+    [Console]::Error.WriteLine('SUPERPWSH_OWNER_STAGE managed-loaded')
     exit [SuperPwshJobOwner]::Run($ParentId, $ChatHash, $TestNamespace)
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
