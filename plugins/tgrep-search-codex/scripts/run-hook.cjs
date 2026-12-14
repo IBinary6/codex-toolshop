@@ -42,11 +42,11 @@ async function runHook(eventArgument, input = {}, api = tgrep, write = console.l
   }
 
   api.maybeCheckUpdates();
-  const state = await api.managed(ctx, 'touch');
+  const state = ctx.canServe ? await api.managed(ctx, 'touch') : null;
   if (!state) api.start(ctx);
   if (event === 'UserPromptSubmit') return;
-  const cli = cliArgument(cliFile);
-  emit(write, event, `${guidance} Startup status for ${JSON.stringify(ctx.root)} only: ${state?.phase || 'starting/pending'}; this is a snapshot, not the status of other target worktrees. --fresh scans disk directly. Initial indexing, errors, and zero matches trigger live-scan verification. Prefer CodeMap for symbols, call chains, and impact; read known files directly. Diagnostics: run node ${cli} doctor in the target workdir.`);
+  const phase = state?.phase || (ctx.canServe ? 'starting/pending' : 'scan-only');
+  emit(write, event, `${guidance} Startup status for ${JSON.stringify(ctx.root)} only: ${phase}; this is a snapshot, not the status of other target worktrees. --fresh scans disk directly. Initial indexing, errors, and zero matches trigger live-scan verification. Prefer CodeMap for symbols, call chains, and impact; read known files directly. Diagnostics: run node ${cliArgument(cliFile)} doctor in the target workdir.`);
 }
 
 async function main() {

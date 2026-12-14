@@ -5,8 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
-const { spawnSync } = require('node:child_process');
-const { parse, searchArgs, lock, rpc, context, run, selectedRelease, executable } = require('../scripts/tgrep.cjs');
+const { spawn, spawnSync } = require('node:child_process');
+const { parse, searchArgs, lock, rpc, context, run, selectedRelease, executable, managed } = require('../scripts/tgrep.cjs');
 const { runHook } = require('../scripts/run-hook.cjs');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tgrep-unit-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -231,7 +231,7 @@ test('hook entry events share CLI guidance while SubagentStart returns before si
   const calls = [];
   const api = {
     maybeCheckUpdates() { calls.push('update'); },
-    context() { calls.push('context'); return { git: true }; },
+    context() { calls.push('context'); return { git: true, canServe: true }; },
     async managed() { calls.push('managed'); return null; },
     start() { calls.push('start'); }
   };
@@ -252,19 +252,26 @@ test('hook entry events share CLI guidance while SubagentStart returns before si
   assert.match(nonGitOutput[0].hookSpecificOutput.additionalContext, /not MCP/);
 
   calls.length = 0;
-  api.context = () => { calls.push('context'); return { git: true }; };
+  api.context = () => { calls.push('context'); return { git: true, canServe: true }; };
   api.managed = async () => { calls.push('managed'); return { phase: 'ready' }; };
   const promptOutput = [];
   await runHook('user_prompt_submit', { cwd: root }, api, value => promptOutput.push(value));
   assert.deepEqual(calls, ['context', 'update', 'managed']);
   assert.deepEqual(promptOutput, []);
   const startupOutput = [];
-  api.context = () => ({ git: true, root });
+  api.context = () => ({ git: true, canServe: true, root });
   await runHook('session_start', { cwd: root }, api, value => startupOutput.push(JSON.parse(value)));
   const guidance = startupOutput[0].hookSpecificOutput.additionalContext;
   assert.ok(guidance.includes(JSON.stringify(root)));
   assert.match(guidance, /only: ready/);
   assert.match(guidance, /snapshot, not the status of other target worktrees/);
+
+  calls.length = 0;
+  const scanOutput = [];
+  api.context = () => { calls.push('context'); return { git: true, canServe: false, root }; };
+  await runHook('session_start', { cwd: root }, api, value => scanOutput.push(JSON.parse(value)));
+  assert.deepEqual(calls, ['context', 'update', 'start'], 'prepare the runtime without touching a server');
+  assert.match(scanOutput[0].hookSpecificOutput.additionalContext, /only: scan-only/);
 });
 test('hook manifests register SubagentStart with the dedicated event argument', () => {
   for (const name of ['hooks.json', 'codex-hooks.json']) {
@@ -278,6 +285,74 @@ test('RPC times out and rejects malformed response', async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   await assert.rejects(rpc(server.address().port, {}), SyntaxError);
   await new Promise(resolve => server.close(resolve));
+});
+test('stop waits after a legacy acknowledgement and leaves another root serving', async t => {
+  const saved = process.env.TGREP_SEARCH_HOME;
+  const data = path.join(root, 'stop-data');
+  process.env.TGREP_SEARCH_HOME = data;
+  t.after(() => { if (saved === undefined) delete process.env.TGREP_SEARCH_HOME; else process.env.TGREP_SEARCH_HOME = saved; });
+
+  function worker() {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { windowsHide: true, stdio: 'ignore' });
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    const state = { pid: child.pid, exited: false, async stop() { child.kill(); await exited; } };
+    child.once('exit', () => { state.exited = true; });
+    t.after(() => state.stop());
+    return state;
+  }
+
+  async function legacyManager(name) {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir);
+    const ctx = context(dir, dir);
+    const supervisor = worker();
+    const service = worker();
+    const state = { root: ctx.root, id: name, pid: supervisor.pid, version: ctx.version, index: ctx.index };
+    const token = 'test-token';
+    const record = path.join(ctx.dir, 'manager.json');
+    let shutdown;
+    const endpoint = net.createServer(socket => {
+      socket.on('error', () => {});
+      socket.once('data', data => {
+        const request = JSON.parse(data);
+        assert.equal(request.token, token);
+        socket.end(`${JSON.stringify({ ...state, phase: 'ready' })}\n`);
+        if (request.action === 'stop') {
+          endpoint.close();
+          fs.unlinkSync(record);
+          shutdown = new Promise(resolve => setTimeout(resolve, 300)).then(async () => {
+            await supervisor.stop();
+            await new Promise(resolve => setTimeout(resolve, 350));
+            await service.stop();
+          });
+        }
+      });
+    });
+    await new Promise(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+    t.after(async () => {
+      if (endpoint.listening) await new Promise(resolve => endpoint.close(resolve));
+      await shutdown;
+    });
+    fs.mkdirSync(ctx.index, { recursive: true });
+    fs.writeFileSync(path.join(ctx.index, 'serve.json'), JSON.stringify({ pid: service.pid }));
+    fs.writeFileSync(record, JSON.stringify({ ...state, token, port: endpoint.address().port }));
+    return { ctx, supervisor, service };
+  }
+
+  const target = await legacyManager('stop-target');
+  const other = await legacyManager('stop-other');
+  const cli = path.resolve(__dirname, '../scripts/tgrep.cjs');
+  const stop = () => run(process.execPath, [cli, 'stop', '--root', target.ctx.root], root);
+  const first = await stop();
+  assert.equal(first.code, 0, first.stderr.toString());
+  assert.equal(target.supervisor.exited, true, 'stop must wait for the supervisor');
+  assert.equal(target.service.exited, true, 'stop must also wait for the service');
+  assert.deepEqual(JSON.parse(first.stdout), { stopped: true, root: target.ctx.root });
+  const second = await stop();
+  assert.equal(second.code, 0, second.stderr.toString());
+  assert.deepEqual(JSON.parse(second.stdout), { stopped: false, root: target.ctx.root });
+  assert.equal((await managed(other.ctx))?.pid, other.supervisor.pid);
+  assert.equal(other.service.exited, false);
 });
 test('query runner returns actual exit codes and captures launch failure', async () => {
   assert.equal((await run(process.execPath, ['-e', 'process.exit(1)'], root)).code, 1);

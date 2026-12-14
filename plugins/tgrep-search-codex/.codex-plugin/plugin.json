@@ -1,7 +1,7 @@
 {
   "name": "tgrep-search-codex",
-  "version": "0.1.6",
-  "description": "Automatically prepare tgrep, maintain a background index per Git worktree, and provide text search with live-scan verification.",
+  "version": "0.1.7",
+  "description": "Automatically prepare tgrep and provide indexed text search with live scans for Windows linked worktrees.",
   "author": {
     "name": "IBinary6",
     "url": "https://github.com/IBinary6"
@@ -16,7 +16,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "tgrep Search",
-    "shortDescription": "Automatically maintain a tgrep text index per Git worktree.",
+    "shortDescription": "Search worktrees with tgrep indexes and live scans.",
     "developerName": "IBinary6",
     "category": "Coding",
     "capabilities": [
@@ -26,6 +26,6 @@
     "defaultPrompt": [
       "Check tgrep search status for the current worktree."
     ],
-    "longDescription": "Automatically install and verify tgrep, maintain a background index per Git worktree, and provide live-scan verification, service recovery, and idle reclamation. Check official stable releases weekly and validate assets and search services before later launches. Existing services retain matching versions and indexes, complementing CodeMap and Serena."
+    "longDescription": "Automatically install and verify tgrep, maintain private indexes for supported checkouts, and provide live-scan verification, service recovery, and idle reclamation. Windows linked worktrees use live scans so a background server cannot block checkout removal. Check official stable releases weekly and validate assets and search services before later launches. Existing services retain matching versions and indexes, complementing CodeMap and Serena."
   }
 }

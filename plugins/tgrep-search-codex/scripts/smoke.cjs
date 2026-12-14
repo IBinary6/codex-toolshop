@@ -20,7 +20,7 @@ function processExists(pid) {
   }
 }
 async function waitStopped(ctx, childPid, timeout = 10000) {
-  // stop only acknowledges receipt; RPC closes before child reclamation and lock cleanup, so unreachability is not completion.
+  // Used when observing idle exit or cleaning up a service started by a failing smoke check.
   const manager = path.join(ctx.dir, 'manager.json');
   const serviceLock = path.join(ctx.dir, 'service.lock');
   const deadline = Date.now() + timeout;
@@ -148,8 +148,12 @@ async function cli(args, cwd = repo) {
     const state = await api.managed(ctx);
     assert.equal(state.pid, status.pid, 'duplicate supervisor');
     const discovery = JSON.parse(fs.readFileSync(path.join(ctx.index, 'serve.json'), 'utf8'));
-    await api.managed(ctx, 'stop');
-    await waitStopped(ctx, discovery.pid);
+    const stopped = await cli(['stop']);
+    assert.equal(stopped.code, 0, stopped.stderr);
+    assert.deepEqual(JSON.parse(stopped.stdout), { stopped: true, root: ctx.root });
+    assert.equal(processExists(state.pid), false, 'stop must wait for the supervisor');
+    assert.equal(processExists(discovery.pid), false, 'stop must wait for the tgrep child');
+    assert.equal(fs.existsSync(path.join(ctx.dir, 'service.lock')), false, 'stop permits an immediate restart');
     assert.equal(await api.managed(ctx), null);
     api.start(ctx);
     for (let i = 0; i < 50 && !await api.managed(ctx); i++) await wait(100);
@@ -168,11 +172,34 @@ async function cli(args, cwd = repo) {
     contexts.push(linkedCtx);
     assert.notEqual(linkedCtx.dir, ctx.dir);
     assert.equal(linkedCtx.root, process.platform === 'win32' ? fs.realpathSync.native(linked) : fs.realpathSync(linked));
-    fs.writeFileSync(path.join(linked, 'only-linked.txt'), 'linked-unique-marker');
-    const linkedResult = await cli(['search', '--fresh', '-F', '--', 'linked-unique-marker', '.'], linked);
+    assert.equal(linkedCtx.canServe, process.platform !== 'win32');
+    const linkedFile = path.join(linked, 'only-linked.txt');
+    fs.writeFileSync(linkedFile, 'linked-unique-marker');
+    const linkedResult = await cli(['search', '-F', '--', 'linked-unique-marker', '.'], linked);
     assert.equal(linkedResult.code, 0, linkedResult.stderr);
-    for (let i = 0; i < 40 && !await api.managed(linkedCtx); i++) await wait(100);
-    await stopAndWait(linkedCtx);
+    if (process.platform === 'win32') {
+      assert.match(linkedResult.stderr, /Windows linked worktree; scanning disk/);
+      const linkedHook = spawnSync(process.execPath, [path.join(__dirname, 'run-hook.cjs'), 'session_start'], {
+        cwd: linked, input: JSON.stringify({ cwd: linked }), encoding: 'utf8', windowsHide: true, timeout: 5000
+      });
+      assert.equal(linkedHook.status, 0, linkedHook.stderr);
+      assert.match(JSON.parse(linkedHook.stdout).hookSpecificOutput.additionalContext, /only: scan-only/);
+      const ensured = await cli(['ensure'], linked);
+      assert.equal(ensured.code, 0, ensured.stderr);
+      assert.equal(JSON.parse(ensured.stdout).state, 'scan-only');
+      const linkedStatus = await cli(['status'], linked);
+      assert.equal(linkedStatus.code, 0, linkedStatus.stderr);
+      assert.equal(JSON.parse(linkedStatus.stdout).state.phase, 'scan-only');
+      assert.equal(await api.managed(linkedCtx), null);
+      assert.equal(fs.existsSync(linkedCtx.dir), false, 'no Windows linked-worktree manager or index state');
+      fs.unlinkSync(linkedFile);
+      git(['worktree', 'remove', '--', linkedCtx.root]);
+      assert.equal(fs.existsSync(linked), false);
+      console.log('PASS: Windows linked-worktree hook, ensure and indexed CLI entry use live scans; Git removes the worktree without stop or force');
+    } else {
+      for (let i = 0; i < 40 && !await api.managed(linkedCtx); i++) await wait(100);
+      await stopAndWait(linkedCtx);
+    }
     const originalResult = await cli(['search', '--fresh', '-F', '--', 'linked-unique-marker', '.']);
     assert.equal(originalResult.code, 1);
     const conflict = { pid: process.pid, port: 1 };
