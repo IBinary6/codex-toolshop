@@ -1,6 +1,6 @@
 {
   "name": "dbg-codex",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "On-demand debugger services and optional VirusTotal reports and file submissions.",
   "author": {
     "name": "IBinary6",

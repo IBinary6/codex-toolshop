@@ -90,7 +90,7 @@
     },
     {
       "name": "dbg-codex",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "description": "On-demand debugger services, extension management and optional VirusTotal file analysis.",
       "source": {
         "source": "local",

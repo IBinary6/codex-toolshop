@@ -134,8 +134,9 @@ async function remote(fetchImpl, key, method, params, signal) {
 function localFile(args, config) {
   const name = args.path;
   if (typeof name !== 'string' || !path.isAbsolute(name)) throw new VtError('Use an absolute local file path.');
-  const info = fs.lstatSync(name);
-  const secret = fs.statSync(config);
+  // Native file IDs can exceed Number.MAX_SAFE_INTEGER, notably on NTFS.
+  const info = fs.lstatSync(name, { bigint: true });
+  const secret = fs.statSync(config, { bigint: true });
   if (!info.isFile() || (info.dev === secret.dev && info.ino === secret.ino)) {
     throw new VtError('Choose a regular file other than the credential file.');
   }
@@ -147,10 +148,10 @@ async function submitFile(args, config, fetchImpl, key, signal) {
     throw new VtError('Explicit sharing authorization and expected_sha256 are required.');
   }
   const { size } = localFile(args, config);
-  if (!size || size > MAX_UPLOAD) throw new VtError('Upload requires 1 to 32,000,000 bytes.');
+  if (size === 0n || size > BigInt(MAX_UPLOAD)) throw new VtError('Upload requires 1 to 32,000,000 bytes.');
   const bytes = fs.readFileSync(args.path);
   const hash = createHash('sha256').update(bytes).digest('hex');
-  if (bytes.length !== size || hash !== args.expected_sha256) throw new VtError('File changed or SHA-256 mismatch.');
+  if (BigInt(bytes.length) !== size || hash !== args.expected_sha256) throw new VtError('File changed or SHA-256 mismatch.');
   const recover = 'Do not resend. Recover with get_submission and sha256 ' + hash;
   try {
     const response = await post(fetchImpl, '/api/v3/submissions/' + hash, {

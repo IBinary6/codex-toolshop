@@ -56,6 +56,10 @@ test('invalid settings and missing consent never send data or leak credentials',
   fill();
   const input = path.join(home, 'test.bin');
   fs.writeFileSync(input, 'sample');
+  const alias = path.join(home, 'settings-link.json');
+  fs.linkSync(file, alias);
+  const blocked = await invoke('submit_local_file', { share: true, path: alias, expected_sha256: sha256(fs.readFileSync(file)) });
+  assert.match(blocked.error, /credential file/);
   for (const args of [{ path: input }, { share: true, path: input, expected_sha256: '0'.repeat(64) },
     { share: true, path: file, expected_sha256: sha256(fs.readFileSync(file)) }]) {
     assert.ok((await invoke('submit_local_file', args)).isError);
@@ -91,6 +95,30 @@ function remoteFixture(messages, result) {
     });
   };
 }
+
+test('distinct 64-bit file IDs that round to the same Number are not credential aliases', async t => {
+  const { home, file, fill } = fixture(t);
+  fill();
+  const input = path.join(home, 'ordinary.bin');
+  fs.writeFileSync(input, 'ordinary file');
+  // Simulate adjacent NTFS IDs beyond the safe integer range on every test platform.
+  const id = 1n << 60n;
+  assert.equal(Number(id), Number(id + 1n));
+  for (const [method, name, ino] of [['lstatSync', input, id], ['statSync', file, id + 1n]]) {
+    const original = fs[method];
+    t.mock.method(fs, method, (target, options) => {
+      const stats = original(target, options);
+      if (target === name) stats.ino = options?.bigint ? ino : Number(ino);
+      return stats;
+    });
+  }
+  const messages = [];
+  const result = await run({ action: 'call', tool: 'get_local_file_report', args: { path: input } }, {
+    home, fetchImpl: remoteFixture(messages, { content: [] }),
+  });
+  assert.equal(result.sha256, sha256('ordinary file'), result.error);
+  assert.deepEqual(messages.at(-1).params, { name: 'get_file_report', arguments: { hash: result.sha256 } });
+});
 
 test('remote discovery, session negotiation, SSE and guarded writes', async t => {
   const { home, fill } = fixture(t);
