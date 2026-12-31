@@ -27,6 +27,31 @@ The existing `dbg-doctor` skill only invokes the deployment command; ordinary us
 
 On Windows, the `dbg` entry point is automatically added to the current user's PATH. On macOS/Linux, it is installed in `~/.local/bin`. If that directory is not on PATH, doctor gives the needed shell configuration hint; you can also run `~/.local/bin/dbg doctor` directly.
 
+## Optional VirusTotal integration
+
+The Dbg plugins for Codex, Claude Code and Antigravity share **one** file per OS user. The first session with hooks enabled creates it if missing. Run `node scripts/launch.cjs vt-config` from this plugin to create it manually or see the path and configuration status. It never prints the key.
+
+- Windows uses `%USERPROFILE%\.toolshop\virustotal.json`.
+- macOS and Linux use `~/.toolshop/virustotal.json`.
+
+Put a [VTAI Agent Token](https://ai.virustotal.com/connect/mcp?client=other) in the empty field. A classic VirusTotal API key is incompatible. Keep the JSON private. Changes apply on the next command. Empty or invalid credentials do not affect debugging.
+
+```json
+{
+  "apiKey": ""
+}
+```
+
+```sh
+node scripts/launch.cjs tools virustotal
+node scripts/launch.cjs call virustotal get_domain_report --args-json '{"domain":"virustotal.com"}'
+node scripts/launch.cjs call virustotal get_local_file_report --args-file file.json
+```
+
+Use an absolute path in `file.json`, for example `{"path":"D:/Release/example.dll"}`. The first lookup sends the SHA-256 only. The aliases `virtual` and `vt` also work. Commands use the official remote MCP on demand without any debugger, local VT server or background process. No configuration is imported from CC Switch.
+
+For an explicitly authorized standard upload of an unknown file, call `submit_local_file` with `path`, the exact lowercase `expected_sha256` and `share: true`. It sends the verified bytes (up to 32,000,000) directly to the [VTAI submission API](https://ai.virustotal.com/skills/BASIC.md). Content is shared with the security community and partners. The command never retries an upload. Recover uncertain outcomes using `get_submission` with the same token and hash. Poll `get_analysis` with the returned ID within a bounded time budget. A missing report or zero detections cannot establish safety.
+
 ## Components and compatibility
 
 | Component | Deployment | Requirements |

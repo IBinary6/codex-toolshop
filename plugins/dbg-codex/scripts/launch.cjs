@@ -461,6 +461,14 @@ function currentCli(cli) {
 
 function main(argv = process.argv.slice(2)) {
   const mode = argv[0] || 'doctor';
+  if (mode === 'vt-init') {
+    // Session startup creates only the empty template. A broken optional
+    // configuration must not interfere with any debugger.
+    try { require('./virustotal.cjs').setup(); }
+    catch { process.stderr.write('Dbg: run vt-config to check the VirusTotal configuration.\n'); }
+    return;
+  }
+  if (mode === 'vt-config') return onDemand.main(argv, {});
   if (['tools', 'call', 'status', 'stop', '_broker', 'lifecycle-hook'].includes(mode)) {
     const home = path.resolve(dataDir());
     const version = pluginVersion();

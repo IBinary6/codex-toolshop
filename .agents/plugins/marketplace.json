@@ -90,8 +90,8 @@
     },
     {
       "name": "dbg-codex",
-      "version": "0.2.0",
-      "description": "Script-driven deployment, update and repair of debugger extensions and their MCP servers.",
+      "version": "0.3.0",
+      "description": "On-demand debugger services, extension management and optional VirusTotal file analysis.",
       "source": {
         "source": "local",
         "path": "./plugins/dbg-codex"

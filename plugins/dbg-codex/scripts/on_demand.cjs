@@ -14,6 +14,7 @@ const START_MS = 30_000;
 const REQUEST_MS = 20 * 60_000;
 const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 const ENDPOINTS = ['x64dbg', 'x32dbg', 'ghidra', 'windbg', 'ida-mcp'];
+const VT_NAMES = new Set(['virustotal', 'virtual', 'vt']);
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const TOKEN = /^[a-f0-9]{32}$/;
 const SECRET = /^[a-f0-9]{64}$/;
@@ -375,7 +376,7 @@ function checkTool(tool) {
 }
 
 function checkEndpoint(endpoint) {
-  if (!ENDPOINTS.includes(endpoint)) throw new Error('Unknown Dbg endpoint. Available endpoints: ' + ENDPOINTS.join(', '));
+  if (!ENDPOINTS.includes(endpoint)) throw new Error('Unknown Dbg endpoint. Available endpoints: ' + [...ENDPOINTS, 'virustotal'].join(', '));
   return endpoint;
 }
 
@@ -589,7 +590,10 @@ async function requestBroker(state, id, request, options, mayStart) {
 function parseCli(argv) {
   const [action, ...args] = argv;
   const request = { action };
-  if (action === 'tools' || action === 'call') request.endpoint = checkEndpoint(args.shift());
+  if (action === 'tools' || action === 'call') {
+    const endpoint = args.shift();
+    request.endpoint = VT_NAMES.has(endpoint) ? 'virustotal' : checkEndpoint(endpoint);
+  }
   if (action === 'call') request.tool = checkTool(args.shift());
   const flags = new Map();
   while (args.length) {
@@ -605,7 +609,8 @@ function parseCli(argv) {
   if (action === 'call' ? argumentOptions !== 1 : argumentOptions !== 0) {
     throw new Error('Only dbg call requires exactly one --args-file or --args-json option.');
   }
-  const id = checkId(flags.get('--session') ?? (process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID));
+  const stateless = request.endpoint === 'virustotal' || action === 'vt-config';
+  const id = stateless ? null : checkId(flags.get('--session') ?? (process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID));
   if (action === 'call') {
     try {
       if (file !== undefined) {
@@ -624,6 +629,7 @@ function hookContext() {
   return [
     'Dbg endpoints are available on demand in this Codex session: ' + ENDPOINTS.join(', ') + '.',
     'Discover tools with node ' + launcher + ' tools ENDPOINT. Invoke with node ' + launcher + ' call ENDPOINT TOOL --args-file PATH.',
+    'Optional VirusTotal: node ' + launcher + ' tools virustotal. Query by hash first. Standard uploads require explicit sharing authorization.',
     'The same launcher supports status and stop; commands use the current Codex session by default.',
     'After 60 seconds idle, the endpoint closes. The next invocation starts a new connection; verify its debugger target before resuming work.',
     'If a response reports needs_doctor, run node ' + launcher + ' doctor to prepare Python, then discover tools again.',
@@ -676,6 +682,12 @@ async function lifecycleHook(options) {
 async function main(argv, options) {
   if (argv[0] === 'lifecycle-hook') return lifecycleHook(options);
   const { id, request } = parseCli(argv);
+  if (request.endpoint === 'virustotal' || request.action === 'vt-config') {
+    const result = await require('./virustotal.cjs').run(request);
+    process.stdout.write(JSON.stringify(result) + '\n');
+    if (result.isError) process.exitCode = 1;
+    return;
+  }
   const state = new SessionState(id, options.root);
   if (request.action === '_broker') {
     const generation = process.env.DBG_BROKER_GENERATION || null;

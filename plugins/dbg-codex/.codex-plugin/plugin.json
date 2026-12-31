@@ -1,7 +1,7 @@
 {
   "name": "dbg-codex",
-  "version": "0.2.0",
-  "description": "On-demand debugger MCP tools with idle process cleanup and scripted extension deployment.",
+  "version": "0.3.0",
+  "description": "On-demand debugger services and optional VirusTotal reports and file submissions.",
   "author": {
     "name": "IBinary6",
     "url": "https://github.com/IBinary6"
@@ -15,14 +15,15 @@
     "ghidra",
     "windbg",
     "ida",
+    "virustotal",
     "doctor"
   ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Dbg",
-    "shortDescription": "Start only the debugger MCP tools you need; release idle processes.",
-    "longDescription": "The plugin automatically gives Codex an on-demand entry point for WinDbg, x64dbg, x32dbg, IDA and Ghidra. Only requested debugger services start, multiple debuggers can be combined, and idle processes are reclaimed after 60 seconds or when the chat turn ends. Ordinary chats start no debugger MCP frontend. A doctor command maintains debugger extensions. WinDbg keeps native-first selection and existing security settings.",
+    "shortDescription": "Use debugger tools and VirusTotal on demand.",
+    "longDescription": "Use WinDbg, x64dbg, x32dbg, IDA and Ghidra on demand. Requested debugger services close after 60 seconds of inactivity or when the chat turn ends. Dbg doctor maintains extensions and preserves WinDbg security settings. The optional VirusTotal integration checks hashes and indicators and supports authorized file sharing with a VTAI Agent Token.",
     "developerName": "IBinary6",
     "category": "Coding",
     "capabilities": [
@@ -31,7 +32,8 @@
     ],
     "websiteURL": "https://github.com/IBinary6/codex-toolshop",
     "defaultPrompt": [
-      "Run Dbg doctor to detect, update, and repair my debugger extensions and MCP servers."
+      "Run Dbg doctor to detect, update, and repair my debugger extensions and MCP servers.",
+      "Check whether my shared VirusTotal token is configured without printing it."
     ]
   }
 }
